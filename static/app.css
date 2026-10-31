@@ -184,6 +184,16 @@ body.demo [data-mutates] { display: none !important; }
 body.demo { padding-top: 40px; box-sizing: border-box; }
 #demo-banner a { color: var(--accent-color); text-decoration: none; font-weight: 600; }
 #demo-banner a:hover { text-decoration: underline; }
+/* Phones: the fixed banner (z 1000) sat on top of the fixed mobile topbar + drawer (top: 0), hiding the
+   hamburger, so a phone visitor could not open the nav at all; the nowrap label also pushed Download
+   off-screen. Shift both below the banner and shorten the label. Admin's drawer CSS is inline in
+   admin.html (not .app-shell), hence the bare `aside`. */
+@media (max-width: 768px) {
+    body.demo .mobile-topbar, body.demo aside { top: 40px; }
+    #demo-banner { gap: 12px; }
+    #demo-banner > span { display: none; }
+    #demo-banner::before { content: "Read-only demo"; color: var(--text-muted); }
+}
 
 /* --- Device settings rows (admin -> Devices, ADR-119) ------------------------------------------
    A label / control+button row / hint stack, used for every setting on the appliance card. The row
