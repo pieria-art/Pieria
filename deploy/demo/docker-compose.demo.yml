@@ -31,8 +31,8 @@ services:
 
   cloudflared:
     # Pinned to a real current release (verified via `gh api repos/cloudflare/cloudflared/releases/latest`
-    # at write-time, 2026-10-25) rather than :latest — bump deliberately, don't float.
-    image: cloudflare/cloudflared:2026.10.3
+    # at write-time, 2026-11-28) rather than :latest — bump deliberately, don't float.
+    image: cloudflare/cloudflared:2026.11.2@sha256:55c7e3e8d89d5e8d20b75a82f3602cbf98e06db406e73e282073cfdc5a9a3af6
     container_name: pieria-demo-tunnel
     command: tunnel run
     env_file:
