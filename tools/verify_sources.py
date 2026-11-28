@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import struct
 import time
 from collections import Counter
 from dataclasses import dataclass
@@ -215,6 +216,68 @@ async def _check_is_image(client, url, *, ranged: bool = False) -> tuple[bool, s
     return True, f"HTTP {code} {ct}"
 
 
+# LOC (tile.loc.gov) TIFF masters are 115-130 MB uncompressed files that keep IFD0 at the END of the
+# file, so the 256 KB header range cannot be parsed by PIL and the full-download fallback blew the 60 s
+# per-URL budget (98 transients from 2026-11-02; measured 2026-11-28). Width/height live in IFD0, so
+# read them with one more small ranged request instead. Classic TIFF only (BigTIFF falls through).
+_TIFF_IFD_SPAN = 2 + 12 * 256   # entry count + up to 256 entries
+
+
+def _tiff_ifd0_offset(head: bytes):
+    """(byteorder, IFD0 offset) from a classic-TIFF header, else None."""
+    if len(head) < 8:
+        return None
+    if head[:4] == b"II*\x00":
+        bo = "<"
+    elif head[:4] == b"MM\x00*":
+        bo = ">"
+    else:
+        return None
+    return bo, struct.unpack(bo + "I", head[4:8])[0]
+
+
+def _tiff_dims_from_ifd(buf: bytes, byteorder: str):
+    """(width, height) from a buffer that starts at IFD0 (tags 256/257, SHORT or LONG inline).
+    None on anything malformed; never raises."""
+    try:
+        if len(buf) < 2:
+            return None
+        (n,) = struct.unpack(byteorder + "H", buf[:2])
+        vals = {}
+        for i in range(n):
+            e = buf[2 + 12 * i: 14 + 12 * i]
+            if len(e) < 12:
+                break
+            tag, typ, count = struct.unpack(byteorder + "HHI", e[:8])
+            if tag in (256, 257) and count == 1:
+                if typ == 3:
+                    vals[tag] = struct.unpack(byteorder + "H", e[8:10])[0]
+                elif typ == 4:
+                    vals[tag] = struct.unpack(byteorder + "I", e[8:12])[0]
+        w, h = vals.get(256, 0), vals.get(257, 0)
+        return (w, h) if w > 0 and h > 0 else None
+    except Exception:
+        return None
+
+
+async def _tiff_dims_ranged(client, url, head: bytes):
+    parsed = _tiff_ifd0_offset(head)
+    if parsed is None:
+        return None
+    bo, off = parsed
+    if off < 8:
+        return None
+    if off + 2 <= len(head):
+        (n,) = struct.unpack(bo + "H", head[off:off + 2])
+        if off + 2 + 12 * n <= len(head):
+            return _tiff_dims_from_ifd(head[off:], bo)
+    r = await _get(client, url, timeout=60.0, follow_redirects=True,
+                   headers={"Range": f"bytes={off}-{off + _TIFF_IFD_SPAN - 1}"})
+    if getattr(r, "status_code", None) != 206:
+        return None
+    return _tiff_dims_from_ifd(r.content, bo)
+
+
 async def _check_source_sized(client, url) -> tuple[bool, str]:
     """Non-Wikimedia source: header-bytes dimension read, gated at >= MIN_DISPLAY_EDGE.
     Wikimedia FilePath is pre-gated at resolve time, so those take the cheap _check_is_image path."""
@@ -228,10 +291,14 @@ async def _check_source_sized(client, url) -> tuple[bool, str]:
     try:
         w, h = Image.open(BytesIO(r.content)).size
     except Exception:
-        r2 = await _get(client, url, timeout=90.0, follow_redirects=True)
-        if getattr(r2, "status_code", None) != 200:
-            return False, f"HTTP {getattr(r2, 'status_code', None)} (full)"
-        w, h = Image.open(BytesIO(r2.content)).size
+        dims = await _tiff_dims_ranged(client, url, r.content)
+        if dims is not None:
+            w, h = dims
+        else:
+            r2 = await _get(client, url, timeout=90.0, follow_redirects=True)
+            if getattr(r2, "status_code", None) != 200:
+                return False, f"HTTP {getattr(r2, 'status_code', None)} (full)"
+            w, h = Image.open(BytesIO(r2.content)).size
     if max(w, h) < MIN_DISPLAY_EDGE:
         return False, f"{w}x{h} < {MIN_DISPLAY_EDGE}px gate"
     return True, f"{w}x{h}"

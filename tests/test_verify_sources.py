@@ -7,7 +7,9 @@ a tiny fake client (same shape as tests/test_download.py); throttling/sleeps are
 import asyncio
 import io
 import json
+import struct
 
+import pytest
 from PIL import Image
 
 import federation
@@ -254,3 +256,81 @@ def test_cloudflare_origin_errors_are_transient_but_bad_cert_is_not():
         assert vs._is_transient(f"HTTP {code}")
     assert not vs._is_transient("HTTP 526")
     assert not vs._is_transient("HTTP 404")
+
+
+# --------------------------------------------------------------- TIFF IFD0-at-end-of-file (LOC masters)
+
+def _ifd(bo, w, h, wtype=3, htype=3, tags=(256, 257)):
+    def ent(tag, typ, val):
+        v = struct.pack(bo + ("H" if typ == 3 else "I"), val)
+        return struct.pack(bo + "HHI", tag, typ, 1) + v.ljust(4, b"\0")
+    es = []
+    if 256 in tags:
+        es.append(ent(256, wtype, w))
+    if 257 in tags:
+        es.append(ent(257, htype, h))
+    es.append(ent(259, 3, 1))
+    return struct.pack(bo + "H", len(es)) + b"".join(es) + b"\0\0\0\0"
+
+
+_IFD_OFF = 120_000_000
+
+
+def _tiff_head(bo):
+    magic = b"II*\x00" if bo == "<" else b"MM\x00*"
+    return magic + struct.pack(bo + "I", _IFD_OFF) + b"\0" * 1000
+
+
+class _TiffClient:
+    def __init__(self, bo, ifd_resp, full=b""):
+        self.bo, self.ifd_resp, self.full, self.calls = bo, ifd_resp, full, []
+
+    async def get(self, url, **kw):
+        rng = (kw.get("headers") or {}).get("Range")
+        self.calls.append(rng)
+        if rng == "bytes=0-262143":
+            return _Resp(206, "image/tiff", _tiff_head(self.bo))
+        if rng and rng.startswith(f"bytes={_IFD_OFF}-"):
+            return self.ifd_resp
+        return _Resp(200, "image/tiff", self.full)
+
+
+def _tiff_check(client):
+    return asyncio.run(vs.check_url(client, _uc("source", url="https://tile.loc.gov/x.tif")))
+
+
+@pytest.mark.parametrize("bo", ["<", ">"])
+def test_tiff_ifd_at_end_ranged_no_full_get(bo):
+    c = _TiffClient(bo, _Resp(206, "image/tiff", _ifd(bo, 7451, 5817)))
+    r = _tiff_check(c)
+    assert r.ok and r.detail == "7451x5817", r.detail
+    assert None not in c.calls and len(c.calls) == 2
+
+
+def test_tiff_ifd_below_gate_no_full_get():
+    c = _TiffClient("<", _Resp(206, "image/tiff", _ifd("<", 1000, 800)))
+    r = _tiff_check(c)
+    assert not r.ok and "gate" in r.detail
+    assert None not in c.calls
+
+
+def test_tiff_malformed_ifd_falls_back_to_full_get():
+    c = _TiffClient("<", _Resp(206, "image/tiff", _ifd("<", 7451, 5817, tags=(256,))))
+    r = _tiff_check(c)
+    assert None in c.calls          # full GET attempted (its body isn't a real image -> error result)
+    assert not r.ok
+
+
+def test_tiff_ifd_range_ignored_falls_back_to_full_get():
+    c = _TiffClient("<", _Resp(200, "image/tiff", _ifd("<", 7451, 5817)))
+    _tiff_check(c)
+    assert None in c.calls
+
+
+@pytest.mark.parametrize("bo", ["<", ">"])
+def test_tiff_dims_from_ifd_short_and_long(bo):
+    assert vs._tiff_dims_from_ifd(_ifd(bo, 7451, 5817), bo) == (7451, 5817)
+    assert vs._tiff_dims_from_ifd(_ifd(bo, 70000, 80000, 4, 4), bo) == (70000, 80000)
+    assert vs._tiff_dims_from_ifd(_ifd(bo, 7451, 5817)[:20], bo) is None
+    assert vs._tiff_dims_from_ifd(b"", bo) is None
+    assert vs._tiff_dims_from_ifd(_ifd(bo, 0, 5, tags=(256, 257)), bo) is None
