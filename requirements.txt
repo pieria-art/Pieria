@@ -1,7 +1,7 @@
 # fastapi's OWN pin is what held Starlette at 0.37.2 (CVE-2024-47874, multipart DoS, fixed 0.40.0) —
 # bumped together with an explicit Starlette pin so the fix can't regress silently on a re-resolve.
 fastapi==0.141.1
-starlette==0.52.1
+starlette==1.10.0
 uvicorn==0.30.1
 # uvicorn needs a WebSocket library or it answers every /ws/ upgrade with a 404. fastapi 0.111 pulled
 # one in transitively (uvicorn[standard]); the 0.141 bump dropped it silently and 1.0 shipped with no
