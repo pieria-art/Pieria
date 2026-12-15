@@ -17,7 +17,17 @@ LEGACY_THUMB = re.compile(r"/thumb/.*\d+px-")
 
 
 def _urls(item):
+    # An item with a download_url is an oversized Commons original whose FilePath thumbnails 422; its
+    # thumbnail/download URLs are deliberate archive-revision thumbs (checked in the test below).
+    if item.get("download_url"):
+        return [item["source_url"]]
     return [item["source_url"], item["thumbnail_url"]]
+
+
+def test_download_url_items_use_archive_thumbs():
+    for i in (i for i in SEEDS if i.get("download_url")):
+        for u in (i["download_url"], i["thumbnail_url"]):
+            assert u.startswith("https://upload.wikimedia.org/wikipedia/commons/thumb/archive/"), u
 
 
 def test_seed_has_items():
@@ -32,7 +42,7 @@ def test_seed_urls_are_filepath_form(item):
 
 def test_seed_source_and_thumb_widths():
     assert all("width=3840" in i["source_url"] for i in SEEDS)
-    assert all("width=600" in i["thumbnail_url"] for i in SEEDS)
+    assert all("width=600" in i["thumbnail_url"] for i in SEEDS if not i.get("download_url"))
 
 
 def test_no_legacy_thumb_urls_remain():

@@ -151,6 +151,75 @@ def test_add_creates_artwork_and_flips_added(client):
     assert items[0]["added"] is True and items[1]["added"] is False
 
 
+def _record_downloads(monkeypatch):
+    seen = []
+    real = routers_catalog._download_image_to_library
+
+    async def _spy(url, **k):
+        seen.append(url)
+        return await real(url, **k)
+    monkeypatch.setattr(routers_catalog, "_download_image_to_library", _spy)
+    return seen
+
+
+def test_add_download_url_fetched_but_source_url_stored(client, monkeypatch, tmp_path):
+    c, db = client
+    seen = _record_downloads(monkeypatch)
+    item = dict(ITEM_A, title="Big Original", source_url="https://example.test/big/full.jpg",
+                thumbnail_url="https://example.test/big/t.jpg",
+                download_url="https://example.test/big/archive-3840.jpg")
+    (tmp_path / "catalog" / "demo.json").write_text(json.dumps(
+        {"id": "demo", "title": "Demo", "items": [item]}))
+    r = c.post("/api/catalog/add", json={"collection_id": "demo", "item_index": 0})
+    assert r.status_code == 200, r.text
+    assert seen == ["https://example.test/big/archive-3840.jpg"]
+    art = db.query(ArtworkModel).one()
+    assert art.source_url == item["source_url"]
+    assert art.origin_url == item["source_url"]
+    # dedup is on source_url: the "added" flag flips and a re-add is a no-op
+    assert c.get("/api/catalog/demo").json()["items"][0]["added"] is True
+    c.post("/api/catalog/add", json={"collection_id": "demo", "item_index": 0})
+    assert db.query(ArtworkModel).count() == 1 and len(seen) == 1
+
+
+def test_add_without_download_url_fetches_source_url(client, monkeypatch):
+    c, db = client
+    seen = _record_downloads(monkeypatch)
+    assert c.post("/api/catalog/add", json={"collection_id": "demo", "item_index": 0}).status_code == 200
+    assert seen == [ITEM_A["source_url"]]
+
+
+def test_add_collection_honours_download_url(client, monkeypatch, tmp_path):
+    c, db = client
+    seen = _record_downloads(monkeypatch)
+    item = dict(ITEM_A, download_url="https://example.test/a/alt.jpg")
+    (tmp_path / "catalog" / "demo.json").write_text(json.dumps(
+        {"id": "demo", "title": "Demo", "items": [item]}))
+    r = c.post("/api/catalog/add-collection", json={"collection_id": "demo"})
+    assert r.status_code == 200, r.text
+    assert seen == ["https://example.test/a/alt.jpg"]
+    assert db.query(ArtworkModel).one().source_url == ITEM_A["source_url"]
+
+
+def test_add_refuses_non_public_download_url(client, monkeypatch):
+    """The SSRF guard must vet the URL that will actually be fetched (download_url), not source_url."""
+    c, db = client
+    item = dict(ITEM_A, download_url="http://10.0.0.5/internal.jpg")
+
+    async def _col(cid, index=None):
+        return {"id": cid, "items": [item]}
+    monkeypatch.setattr(routers_catalog, "_catalog_collection", _col)
+
+    def _guard(url):
+        if "10.0.0.5" in url:
+            raise federation.FederationError("non-public address")
+    monkeypatch.setattr(federation, "_assert_public_url", _guard)
+    seen = _record_downloads(monkeypatch)
+    r = c.post("/api/catalog/add", json={"collection_id": routers_catalog.SUB_PREFIX + "1", "item_index": 0})
+    assert r.status_code == 400 and "Refused" in r.text
+    assert seen == [] and db.query(ArtworkModel).count() == 0
+
+
 def test_add_is_idempotent(client):
     c, db = client
     c.post("/api/catalog/add", json={"collection_id": "demo", "item_index": 0})

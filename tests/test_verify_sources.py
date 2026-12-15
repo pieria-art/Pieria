@@ -80,6 +80,20 @@ def test_collect_catalog(tmp_path):
     assert kinds == ["cover", "source", "thumbnail"]
 
 
+def test_collect_prefers_download_url_for_source(tmp_path):
+    """download_url is what the app fetches, so the verifier checks it instead of source_url."""
+    it = {"title": "T", "source_url": "https://x/s.jpg", "download_url": "https://x/d.jpg",
+          "thumbnail_url": "https://x/t.jpg"}
+    f = tmp_path / "seed.json"
+    f.write_text(json.dumps([it]))
+    src = [c.url for c in vs.collect_seed(f) if c.kind == "source"]
+    assert src == ["https://x/d.jpg"]
+    (tmp_path / "index.json").write_text(json.dumps({"collections": [{"id": "c1", "title": "C1"}]}))
+    (tmp_path / "c1.json").write_text(json.dumps({"items": [it]}))
+    src = [c.url for c in vs.collect_catalog(tmp_path) if c.kind == "source"]
+    assert src == ["https://x/d.jpg"]
+
+
 def test_collect_subscriptions(testing_session, monkeypatch):
     monkeypatch.setattr(federation, "_assert_public_url", lambda url: None)  # skip real SSRF DNS checks
     valid = {

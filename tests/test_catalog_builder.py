@@ -191,3 +191,18 @@ def test_source_gate_trusts_pregated_wikimedia():
     assert asyncio.run(bc._source_ok(cli, "https://commons.wikimedia.org/wiki/Special:FilePath/x.jpg?width=3840")) is True
     html = _Client(_Resp(status=200, ct="text/html", content=b"<html>"))
     assert asyncio.run(bc._source_ok(html, "https://commons.wikimedia.org/wiki/Special:FilePath/x.jpg?width=3840")) is False
+
+
+def test_download_overrides_match_the_served_catalog():
+    """A rebuild must re-apply the same download_url the served rows carry, or the work breaks again."""
+    import json
+    from pathlib import Path
+
+    from tools.build_catalog import DOWNLOAD_OVERRIDES
+
+    served = {}
+    for f in Path("static/catalog").glob("[!_]*.json"):
+        for it in json.loads(f.read_text()).get("items", []):
+            if it.get("download_url"):
+                served[it["source_url"]] = (it["download_url"], it["thumbnail_source_url"])
+    assert served == {k: (v["download_url"], v["thumbnail_url"]) for k, v in DOWNLOAD_OVERRIDES.items()}

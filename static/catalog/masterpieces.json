@@ -184,6 +184,7 @@
    "source": "Wikimedia Commons",
    "license": "PDM-1.0",
    "source_url": "https://commons.wikimedia.org/wiki/Special:FilePath/Van%20Gogh%20-%20Starry%20Night%20-%20Google%20Art%20Project.jpg?width=3840",
+   "download_url": "https://upload.wikimedia.org/wikipedia/commons/thumb/archive/e/ea/20260302172528%21Van_Gogh_-_Starry_Night_-_Google_Art_Project.jpg/3840px-Van_Gogh_-_Starry_Night_-_Google_Art_Project.jpg",
    "thumbnail_url": "https://packs.curwe.ai/thumbs/2b067be4a4a531fffba09a0bc687d30946d11e65b27e7a302da2b6d85e47797b.jpg",
    "focal_point": [
     0.45,
@@ -223,7 +224,7 @@
      1.0
     ]
    },
-   "thumbnail_source_url": "https://commons.wikimedia.org/wiki/Special:FilePath/Van%20Gogh%20-%20Starry%20Night%20-%20Google%20Art%20Project.jpg?width=600"
+   "thumbnail_source_url": "https://upload.wikimedia.org/wikipedia/commons/thumb/archive/e/ea/20260302172528%21Van_Gogh_-_Starry_Night_-_Google_Art_Project.jpg/960px-Van_Gogh_-_Starry_Night_-_Google_Art_Project.jpg"
   },
   {
    "title": "The Scream",

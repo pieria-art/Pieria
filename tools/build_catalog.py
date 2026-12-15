@@ -227,10 +227,21 @@ async def _source_ok(client, url) -> bool:
     except Exception:
         return False
 
+# Commons files whose current revision is too big for Wikimedia to thumbnail (HTTP 422 over 512 MiB), keyed
+# by source_url: fetch the bytes from an archived revision instead. source_url stays the identity key.
+_STARRY = ("https://upload.wikimedia.org/wikipedia/commons/thumb/archive/e/ea/20260302172528%21"
+           "Van_Gogh_-_Starry_Night_-_Google_Art_Project.jpg/{w}px-Van_Gogh_-_Starry_Night_-_Google_Art_Project.jpg")
+DOWNLOAD_OVERRIDES = {
+    "https://commons.wikimedia.org/wiki/Special:FilePath/"
+    "Van%20Gogh%20-%20Starry%20Night%20-%20Google%20Art%20Project.jpg?width=3840": {
+        "download_url": _STARRY.format(w=3840), "thumbnail_url": _STARRY.format(w=960)},
+}
+
+
 async def verify_item(client, item) -> bool:
     if not await _thumb_is_real_image(client, item["thumbnail_url"]):
         return False
-    return await _source_ok(client, item["source_url"])
+    return await _source_ok(client, item.get("download_url") or item["source_url"])
 
 # ---------------------------------------------------------------- curated picks
 async def resolve_pick(db, pk, spec, client, verify=True):
@@ -261,6 +272,7 @@ async def resolve_pick(db, pk, spec, client, verify=True):
             cand = None
         if not cand:
             continue
+        cand.update(DOWNLOAD_OVERRIDES.get(cand["source_url"], {}))
         if artist and cand.get("agent_name", "Unknown") in ("", "Unknown", "Unknown Artist"):
             cand["agent_name"] = artist
         if not verify or await verify_item(client, cand):
@@ -307,7 +319,7 @@ async def build_collection(db, spec, cache, *, limit=None, enrich=True, verify=T
             su = it["source_url"]
             cached = cache.get(su)
             if cached and cached.get("verified"):
-                out_items.append(cached["item"])
+                out_items.append({**cached["item"], **DOWNLOAD_OVERRIDES.get(su, {})})
                 continue
             if verify and su not in preverified:  # picks are already verified above
                 ok = await verify_item(client, it)
