@@ -1,0 +1,187 @@
+# Builds the Docker image on every change that could affect it, and PUBLISHES it to
+# ghcr.io/pieria-art/pieria when a version tag (vX.Y.Z) is pushed, so users can run Pieria without
+# cloning (issue #22). The appliance and demo keep building from source (ADR-063).
+#
+# Only the tag push logs in or pushes. Pull requests and manual runs build the amd64 image and smoke-test
+# it (fresh named volumes, boot, /admin answers, the container user can write to both volumes) and stop.
+# On a tag the same smoke test gates the multi-arch (amd64 + arm64) publish, and the tag must equal
+# APP_VERSION in config.py so a mistyped tag can't ship a mislabelled image.
+#
+# Tags: X.Y.Z always; X.Y only for a final release; `latest` only when the tag is the highest final
+# vX.Y.Z in the repo, so a late patch to an old line can't downgrade everyone (their DB can't go back).
+# Permissions: read-only by default; only the publish job gets `packages: write`, and only on tag pushes.
+# No build cache on purpose: the Dockerfile's `apt-get upgrade` must really run on every build (ADR-151);
+# a cached layer would publish stale Debian packages.
+# Actions are pinned to full commit SHAs (version in the trailing comment).
+name: Publish image
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+    paths:
+      - Dockerfile
+      - docker-entrypoint.sh
+      - .dockerignore
+      - requirements.txt
+      - deploy/docker/**
+      - .github/workflows/publish-image.yml
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-image-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/pieria-art/pieria
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Tag must match APP_VERSION
+        if: github.ref_type == 'tag'
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          # Parsed with sed, not imported: importing config would need the app's dependencies.
+          app_version=$(sed -nE 's/^APP_VERSION = "([^"]+)".*/\1/p' config.py)
+          if [ -z "$app_version" ]; then
+            echo "::error::could not read APP_VERSION from config.py"; exit 1
+          fi
+          if [ "${REF_NAME#v}" != "$app_version" ]; then
+            echo "::error::tag ${REF_NAME} does not match APP_VERSION ${app_version} in config.py"; exit 1
+          fi
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build (amd64, loaded locally)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          push: false
+          tags: pieria-smoke:ci
+
+      - name: Smoke test (fresh named volumes)
+        run: |
+          set -euo pipefail
+          docker volume create pieria-smoke-data >/dev/null
+          docker volume create pieria-smoke-art >/dev/null
+          docker run -d --name pieria-smoke -p 8000:8000 \
+            -e SD_DISABLE_BOOT_SEED=1 \
+            -v pieria-smoke-data:/app/data -v pieria-smoke-art:/app/Artwork \
+            pieria-smoke:ci >/dev/null
+          ok=0
+          for _ in $(seq 1 60); do
+            if [ "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/admin || true)" = "200" ]; then
+              ok=1; break
+            fi
+            sleep 2
+          done
+          if [ "$ok" != 1 ]; then
+            echo "::error::/admin did not return 200 within 120s"
+            docker logs pieria-smoke || true
+            exit 1
+          fi
+          # The unprivileged container user (uid 1000) must be able to write to BOTH volumes.
+          docker exec pieria-smoke sh -c 'test "$(id -u)" = 1000 && touch /app/data/.w /app/Artwork/.w && rm /app/data/.w /app/Artwork/.w' \
+            || { echo "::error::container user cannot write to the volumes"; docker logs pieria-smoke || true; exit 1; }
+          echo "smoke test passed"
+
+      - name: Cleanup
+        if: always()
+        run: |
+          docker rm -f pieria-smoke >/dev/null 2>&1 || true
+          docker volume rm pieria-smoke-data pieria-smoke-art >/dev/null 2>&1 || true
+
+  publish:
+    needs: smoke
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # Same builder as the push below, so the push reuses these exact layers instead of rebuilding them.
+      - name: Build (arm64, loaded locally)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/arm64
+          load: true
+          push: false
+          tags: pieria-smoke:arm64
+
+      - name: Boot test (arm64 under QEMU)
+        run: |
+          set -euo pipefail
+          docker run -d --name pieria-smoke-arm --platform linux/arm64 -p 8000:8000 \
+            -e SD_DISABLE_BOOT_SEED=1 pieria-smoke:arm64 \
+            uvicorn app:app --host 0.0.0.0 --port 8000 --workers 1 >/dev/null
+          for _ in $(seq 1 120); do
+            if [ "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/admin || true)" = "200" ]; then
+              docker rm -f pieria-smoke-arm >/dev/null; echo "arm64 boots"; exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::arm64 image: /admin did not return 200 within 240s"
+          docker logs pieria-smoke-arm || true
+          exit 1
+
+      - name: Is this the highest release?
+        id: newest
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          highest=$(git ls-remote --tags --refs origin 'v*' | sed 's#.*refs/tags/##' \
+            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1 || true)
+          if [ "$REF_NAME" = "$highest" ]; then latest=true; else latest=false; fi
+          echo "tag=$REF_NAME highest=$highest latest=$latest"
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to ghcr.io
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Image tags and labels
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.IMAGE }}
+          # semver patterns skip X.Y for prerelease tags; `latest` is decided by the step above.
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+          flavor: |
+            latest=${{ steps.newest.outputs.latest }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+
+      - name: Build and push (amd64 + arm64)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}

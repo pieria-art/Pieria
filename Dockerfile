@@ -32,7 +32,11 @@ RUN chmod +x docker-entrypoint.sh
 # Run as a non-root user (C1 hardening: contains any future write-primitive). uid/gid 1000 matches the
 # host owner of the ./Artwork and ./data bind mounts on the Pi and the dev laptop, so the unprivileged
 # container can still create/write library files, the SQLite DB, and the appliance request files.
-RUN groupadd -g 1000 app && useradd -m -u 1000 -g 1000 app && chown -R app:app /app
+# /app/data and /app/Artwork are dockerignored, so they don't exist in the image; create them BEFORE the
+# chown so a fresh NAMED volume mounted there inherits uid 1000 ownership (otherwise it is root-owned
+# and the app can't write to it — the published-image compose in deploy/docker/ relies on this).
+RUN groupadd -g 1000 app && useradd -m -u 1000 -g 1000 app \
+    && mkdir -p /app/data /app/Artwork && chown -R app:app /app
 USER app
 
 # Expose the port the app runs on

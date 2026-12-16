@@ -289,11 +289,14 @@ def _create_artwork_row(*, dest_path: Path, safe_name: str, w: int, h: int, sour
 async def _download_and_create_artwork(*, source_url: str, thumbnail_url: str,
                                        metadata: dict, playlist_id: Optional[int] = None,
                                        filename_prefix: str = "catalog",
-                                       local_file: Optional[str] = None) -> tuple:
+                                       local_file: Optional[str] = None,
+                                       download_url: Optional[str] = None) -> tuple:
     """Create an *approved* ArtworkModel with prefilled metadata, then optionally link it into a
     playlist. Two asset modes: a remote `source_url` is downloaded once (UA + 429 backoff + validation);
     a first-party pack item (`local_file` present + already under _Library/) is referenced in place with
     NO network (ADR-044). Dedups on source_url — returns the existing row if already added.
+    `download_url` (optional) is where the bytes are fetched when `source_url` itself can't serve them;
+    the row still stores/dedups on `source_url`, which is the work's identity key.
     Returns (artwork_id, title). Every DB step is its own threadpool call on a short session (ADR-148);
     no session is held across the download await."""
     existing = await run_in_threadpool(_find_existing_artwork, source_url)
@@ -307,7 +310,7 @@ async def _download_and_create_artwork(*, source_url: str, thumbnail_url: str,
     else:
         title = (metadata.get("title") or "art")
         filename = f"{filename_prefix}_{title.replace(' ', '_').lower()[:18]}"
-        dest_path, safe_name, w, h = await _download_image_to_library(source_url, filename=filename)
+        dest_path, safe_name, w, h = await _download_image_to_library(download_url or source_url, filename=filename)
 
     art_id, art_title = await run_in_threadpool(
         lambda: _create_artwork_row(dest_path=dest_path, safe_name=safe_name, w=w, h=h, source_url=source_url,
@@ -457,12 +460,14 @@ async def add_catalog_item(payload: CatalogAddPayload):
     # first-party pack item (local_file) ships its bytes on disk: no fetch, so no SSRF check (ADR-044).
     if payload.collection_id.startswith(SUB_PREFIX) and not item.get("local_file"):
         try:
-            await asyncio.to_thread(federation._assert_public_url, item["source_url"])
+            await asyncio.to_thread(federation._assert_public_url,
+                                       item.get("download_url") or item["source_url"])
         except federation.FederationError as e:
             raise HTTPException(400, detail=f"Refused to fetch image: {e}") from e
     art_id, art_title = await _download_and_create_artwork(
         source_url=item["source_url"], thumbnail_url=item.get("thumbnail_url"),
-        metadata=item, playlist_id=payload.playlist_id, local_file=item.get("local_file"))
+        metadata=item, playlist_id=payload.playlist_id, local_file=item.get("local_file"),
+        download_url=item.get("download_url"))
     return {"status": "added", "artwork_id": art_id, "title": art_title}
 
 class CatalogAddBulkPayload(BaseModel):
@@ -489,13 +494,15 @@ async def add_catalog_items_bulk(payload: CatalogAddBulkPayload):
         # (local_file) ship on disk — no fetch, no SSRF check (ADR-044).
         if it.collection_id.startswith(SUB_PREFIX) and not item.get("local_file"):
             try:
-                await asyncio.to_thread(federation._assert_public_url, item["source_url"])
+                await asyncio.to_thread(federation._assert_public_url,
+                                           item.get("download_url") or item["source_url"])
             except federation.FederationError:
                 failed += 1; continue
         try:
             await _download_and_create_artwork(
                 source_url=item["source_url"], thumbnail_url=item.get("thumbnail_url"),
-                metadata=item, playlist_id=payload.playlist_id, local_file=item.get("local_file"))
+                metadata=item, playlist_id=payload.playlist_id, local_file=item.get("local_file"),
+                download_url=item.get("download_url"))
             added += 1
         except Exception as e:
             failed += 1
@@ -540,7 +547,7 @@ async def add_catalog_collection(payload: CatalogAddCollectionPayload):
         try:
             await _download_and_create_artwork(
                 source_url=item["source_url"], thumbnail_url=item.get("thumbnail_url"),
-                metadata=item, playlist_id=playlist_id)
+                metadata=item, playlist_id=playlist_id, download_url=item.get("download_url"))
             added += 1
         except Exception as e:
             failed += 1

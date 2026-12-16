@@ -65,14 +65,27 @@ set `ALL_IN_ONE=0`.
 
 Run the curation server on anything with Docker — a NAS, a mini-PC, an old laptop — and point any screen at it.
 
-**Prerequisites:** [Docker](https://docs.docker.com/get-docker/) + [Docker Compose](https://docs.docker.com/compose/install/). Then clone and go — no config files:
+**Prerequisites:** [Docker](https://docs.docker.com/get-docker/) + [Docker Compose](https://docs.docker.com/compose/install/). No clone needed — a prebuilt image (`linux/amd64` and `linux/arm64`, so x86 servers and Raspberry Pi / Apple-silicon alike) is published to `ghcr.io/pieria-art/pieria`. In an empty folder:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/pieria-art/Pieria/main/deploy/docker/docker-compose.yml
+docker compose up -d
+```
+Your library and database live in two named Docker volumes, so they survive restarts and updates. To **update** to a new release:
+
+```bash
+docker compose pull && docker compose up -d
+```
+(To stay on a specific version, change `:latest` in the compose file to e.g. `:1.1.4`.)
+
+**Or build it yourself from source** (to hack on it, or on a platform without a published image):
 
 ```bash
 git clone https://github.com/pieria-art/Pieria.git
 cd Pieria
 docker compose up -d --build
 ```
-(No `.env` required; the stack runs out of the box and you configure the AI model in-app below.)
+(No `.env` required either way; the stack runs out of the box and you configure the AI model in-app below. The optional HTTPS profile — `docker compose --profile tls up -d` — lives in the cloned repo's compose file, so it needs the clone path.)
 
 **Access it:**
 *   **Admin Dashboard:** `http://localhost:8000/admin` (upload, discover, and manage art)

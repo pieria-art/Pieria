@@ -1,0 +1,38 @@
+# Standalone compose file for the PREBUILT Pieria image — works from an empty directory, no clone:
+#
+#   curl -fsSLO https://raw.githubusercontent.com/pieria-art/Pieria/main/deploy/docker/docker-compose.yml
+#   docker compose up -d
+#
+# Update:  docker compose pull && docker compose up -d
+# Pin a version instead of following `latest`: change the image tag below, e.g.
+#   image: ghcr.io/pieria-art/pieria:1.1.4     (or :1.1 to follow patch releases only)
+# Images are multi-arch (linux/amd64 + linux/arm64). The appliance and demo compose files still build
+# from source — this file is only for running the brain on a plain Docker host.
+services:
+  art-curator:
+    image: ghcr.io/pieria-art/pieria:latest
+    container_name: art-curator
+    ports:
+      - "8000:8000"
+    volumes:
+      # Named volumes: Docker creates them owned by the container user (uid 1000) — nothing to chmod.
+      # If you replace them with host folders (./data:/app/data), those folders must be writable by
+      # uid 1000 (`sudo chown -R 1000:1000 ./data ./Artwork`) or the app can't save anything.
+      - pieria-data:/app/data
+      - pieria-artwork:/app/Artwork
+      # The container clock must be the HOUSE clock: Night & Quiet Hours and the CEC panel power
+      # resolve "now" inside the container, which is otherwise UTC regardless of the host's timezone.
+      # A bind of the host's zone file is the standard fix and needs no config. It is resolved at
+      # container start, so after `timedatectl set-timezone` restart the stack (or reboot).
+      - /etc/localtime:/etc/localtime:ro
+    env_file:
+      # Optional: pre-seed env vars (e.g. a default GEMINI_API_KEY). The app runs fine
+      # without it — configure the AI model in-app via Admin → Settings → AI Engine.
+      # required:false lets `docker compose up` run with no .env (Compose >= v2.24).
+      - path: .env
+        required: false
+    restart: unless-stopped
+
+volumes:
+  pieria-data:
+  pieria-artwork:

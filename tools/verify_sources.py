@@ -90,8 +90,8 @@ def collect_seed(seed_file: Path = SEED_FILE) -> list[UrlCheck]:
     out: list[UrlCheck] = []
     for it in json.loads(Path(seed_file).read_text()):
         title = it.get("title", "?")
-        if it.get("source_url"):
-            out.append(UrlCheck("seed", "seed", title, "source", it["source_url"]))
+        if it.get("source_url"):   # download_url, when present, is what the app actually fetches
+            out.append(UrlCheck("seed", "seed", title, "source", it.get("download_url") or it["source_url"]))
         if it.get("thumbnail_url"):
             out.append(UrlCheck("seed", "seed", title, "thumbnail", it["thumbnail_url"]))
     return out
@@ -112,8 +112,8 @@ def collect_catalog(catalog_dir: Path = CATALOG_DIR) -> list[UrlCheck]:
         items = data.get("items") if isinstance(data, dict) else data
         for it in items or []:
             title = it.get("title", "?")
-            if it.get("source_url"):
-                out.append(UrlCheck("catalog", cid, title, "source", it["source_url"]))
+            if it.get("source_url"):   # download_url, when present, is what the app actually fetches
+                out.append(UrlCheck("catalog", cid, title, "source", it.get("download_url") or it["source_url"]))
             if it.get("thumbnail_url"):
                 out.append(UrlCheck("catalog", cid, title, "thumbnail", it["thumbnail_url"]))
     return out
