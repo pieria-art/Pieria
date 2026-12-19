@@ -508,7 +508,8 @@ def render_for_epaper(
         # device buffers are deferred (v2).
         quantized.convert("RGB").save(buf, format="BMP")
     else:
-        quantized.save(buf, format="PNG", optimize=True)
+        # No optimize=True: it is ~1.7 s of a 2.1 s render for ~6% fewer bytes, identical pixels.
+        quantized.save(buf, format="PNG")
     return buf.getvalue()
 
 

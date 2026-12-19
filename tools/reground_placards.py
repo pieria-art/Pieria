@@ -2946,7 +2946,7 @@ def _edge_flat_band_frac(im) -> tuple[float, str]:
     anchored at an edge is a fill band, not coincidental local flatness in the middle of a photo.
     Returns (band_frac, edge) for whichever edge has the largest band, band_frac in [0, 1]."""
     w, h = im.size
-    px = list(im.getdata())
+    px = list(im.get_flattened_data())
 
     def row_minmax(y):
         vals = px[y * w:(y + 1) * w]

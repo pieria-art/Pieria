@@ -8,7 +8,7 @@ updates:
       day: monday
     open-pull-requests-limit: 5
     ignore:
-      # The appliance stays on Python 3.11/bookworm deliberately (matches Raspberry Pi OS):
+      # The appliance stays on Python 3.11.x deliberately (base image is Debian trixie since 1.1.5, ADR-154):
       # patch + digest bumps only.
       - dependency-name: python
         update-types: ["version-update:semver-major", "version-update:semver-minor"]

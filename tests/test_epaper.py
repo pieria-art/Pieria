@@ -124,7 +124,7 @@ def test_spectra6_tone_recipe_is_the_declared_constant(tmp_path):
                         dither=Image.Dither.FLOYDSTEINBERG)
     q.putpalette(_flat_palette(SPECTRA6_OUTPUT_PALETTE))
     buf = io.BytesIO()
-    q.save(buf, format="PNG", optimize=True)
+    q.save(buf, format="PNG")
     assert got == buf.getvalue()
 
 
@@ -152,7 +152,7 @@ def test_spectra6_enhance_false_skips_tone_correction(tmp_path):
                         dither=Image.Dither.FLOYDSTEINBERG)
     q.putpalette(_flat_palette(SPECTRA6_OUTPUT_PALETTE))
     buf = io.BytesIO()
-    q.save(buf, format="PNG", optimize=True)
+    q.save(buf, format="PNG")
     assert raw == buf.getvalue()
 
 
@@ -344,13 +344,13 @@ def test_focal_is_remapped_into_crop_space(tmp_path):
     box = (0.0, 0.05, 1.0, 0.95)       # 16:9-ish box; marker at crop y ~ 0.06..0.16
     focal = (0.5, 0.13)
     wide = _fit_rgb(src, 400, 100, "cover", focal, box)
-    assert min(wide.convert("L").getdata()) < 60, "marker was cut out of the wide render"
+    assert min(wide.convert("L").get_flattened_data()) < 60, "marker was cut out of the wide render"
     # control: the old behaviour (focal used raw as crop-space centring) clips it
     cropped = img.crop((0, 45, 1600, 855))
     old = ImageOps.fit(cropped, (400, 100), method=Image.Resampling.LANCZOS, centering=(0.5, 0.0))
-    assert min(old.convert("L").getdata()) < 60  # sanity: top-anchored would see it
+    assert min(old.convert("L").get_flattened_data()) < 60  # sanity: top-anchored would see it
     centred = ImageOps.fit(cropped, (400, 100), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
-    assert min(centred.convert("L").getdata()) > 200, "control: centring should cut the marker"
+    assert min(centred.convert("L").get_flattened_data()) > 200, "control: centring should cut the marker"
 
 
 def test_normalize_crop_box_accepts_and_rejects():
@@ -386,7 +386,7 @@ def _solid(rgb, size=(64, 64)):
 
 
 def _mean_chroma(img):
-    px = list(img.convert("RGB").getdata())
+    px = list(img.convert("RGB").get_flattened_data())
     return sum(max(p) - min(p) for p in px) / len(px)
 
 
@@ -558,3 +558,18 @@ def test_same_orientation_contain_unchanged(tmp_path):
     src = _solid_file(tmp_path, "w.png", (400, 100))
     out = _fit_rgb(src, 400, 300, "contain", (0.5, 0.5), None)
     assert out.getpixel((200, 2)) == (255, 255, 255)   # still letterboxed: orientations agree
+
+
+def test_png_without_optimize_roundtrips_like_optimized(tmp_path):
+    """Dropping optimize=True (slow, ~6% bytes) must not change mode/palette/pixels."""
+    src = _make_image(tmp_path)
+    data = render_for_epaper(src, 200, 120, palette="spectra6", fit="cover", fmt="png")
+    got = Image.open(io.BytesIO(data))
+    got.load()
+    ref_buf = io.BytesIO()
+    got.save(ref_buf, format="PNG", optimize=True)
+    ref = Image.open(io.BytesIO(ref_buf.getvalue()))
+    ref.load()
+    assert got.mode == ref.mode
+    assert got.getpalette() == ref.getpalette()
+    assert got.tobytes() == ref.tobytes()

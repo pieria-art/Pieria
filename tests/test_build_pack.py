@@ -212,7 +212,7 @@ def test_to_rgb8_scales_16bit_instead_of_clipping():
     rgb = build_pack._to_rgb8(img)
     assert rgb.mode == "RGB"
     gray = rgb.convert("L")
-    mean = sum(gray.getdata()) / (64 * 64)
+    mean = sum(gray.get_flattened_data()) / (64 * 64)
     assert 110 <= mean <= 145
 
 
@@ -224,7 +224,7 @@ def test_cap_master_handles_16bit_greyscale_tiff():
     assert out is not None
     with Image.open(BytesIO(out)) as im:
         gray = im.convert("L")
-        mean = sum(gray.getdata()) / (im.width * im.height)
+        mean = sum(gray.get_flattened_data()) / (im.width * im.height)
         assert mean <= 200   # far from the near-white (~255) clipped-bug result
 
 

@@ -48,6 +48,19 @@ public-domain image.
 | `default_license` | | string | applied to items that omit `image.license` |
 | `items` | ✓ | array | see below |
 | `signature` | | string | base64 Ed25519 over the canonical manifest (sorted keys, sans `signature`). Verified when present; required for "verified-publisher" tier. |
+| `signatures` | | array | **RESERVED — clients MUST ignore it today.** Future additional (e.g. post-quantum) signatures: `[{alg, public_key, signature}]`. See "Signature agility" below. |
+
+### Signature agility (reserved)
+
+Signing order, so a second algorithm can be added without breaking old clients:
+
+1. Each extra signature in `signatures` is made over the canonical manifest **without `signature` and
+   `signatures`**.
+2. The Ed25519 `signature` is then made over the canonical manifest **without `signature` only** — so it
+   covers `signatures`, and tampering with that array after signing breaks Ed25519 verification.
+
+Old clients (`federation.canonical_bytes` excludes just `signature`) verify unchanged and ignore the
+array; unknown `alg` values must be skipped, never treated as failures.
 
 ## Item
 
