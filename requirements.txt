@@ -30,4 +30,4 @@ samsungtvws==3.0.7
 PyNaCl==1.6.2
 # python:3.11-slim ships NO zone data, so zoneinfo.available_timezones() is empty in the container
 # and a timezone the user picks can only be shape-checked, never verified (ADR-118/119).
-tzdata==2024.1
+tzdata==2026.6
