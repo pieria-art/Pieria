@@ -25,8 +25,8 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, Response
 from PIL import Image, ImageOps
 from pydantic import BaseModel
-from sqlalchemy import delete, update
-from sqlalchemy.orm import Session
+from sqlalchemy import delete, func, update
+from sqlalchemy.orm import Session, lazyload
 
 import core.licensing as core_licensing
 import federation
@@ -111,13 +111,36 @@ async def run_ai_pipeline(artwork_id: int):
 def get_full_library(db: Session = Depends(get_db)):
     return db.query(ArtworkModel).all()
 
-@router.get("/playlists", response_model=List[PlaylistSchema])
-def list_playlists(db: Session = Depends(get_db)):
+class PlaylistSummarySchema(BaseModel):
+    """The light /playlists?summary=1 shape: what the Canvas/remote poll needs, no artworks."""
+    id: int
+    name: str
+    artwork_count: int
+    display_time: int
+    shuffle: bool
+    default_mode: str
+    is_personal: bool = False
+    model_config = {"from_attributes": True}
+
+
+@router.get("/playlists", response_model=List[PlaylistSchema] | List[PlaylistSummarySchema])
+def list_playlists(summary: bool = False, db: Session = Depends(get_db)):
     # Underscore-prefixed names are internal pseudo-collections (e.g. "_derivatives", the optimized-image
     # display cache) — never real collections. Keep their rows + cached images, but never surface them in
     # the UI. Mirrors the sync-time skip of "_"-prefixed dirs; this is the matching display-layer guard,
     # so even a stale "_" playlist (created before that skip existed) stays hidden everywhere /playlists
     # feeds: the admin sidebar, the "Add to" picker, and the Canvas first-non-empty fallback.
+    if summary:
+        # Light form: grouped COUNT (same join the relationship loads through), no artworks, no manifest parsing.
+        counts = dict(db.query(playlist_artwork.c.playlist_id, func.count())
+                      .join(ArtworkModel, ArtworkModel.id == playlist_artwork.c.artwork_id)
+                      .group_by(playlist_artwork.c.playlist_id).all())
+        return [PlaylistSummarySchema(
+                    id=p.id, name=p.name, artwork_count=counts.get(p.id, 0),
+                    display_time=p.display_time, shuffle=p.shuffle, default_mode=p.default_mode,
+                    is_personal=bool(p.is_personal))
+                for p in db.query(PlaylistModel).options(lazyload(PlaylistModel.artworks)).all()
+                if not p.name.startswith("_")]
     playlists = [p for p in db.query(PlaylistModel).all() if not p.name.startswith("_")]
     # For each auto-minted Gallery: resolve its Collection title (source line) + whether it has diverged
     # from that Collection (the "· edited" tag). Parse each linked Collection's manifest once.

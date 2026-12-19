@@ -373,7 +373,7 @@ async function handleRemotePlaylistSwitch(name) {
     currentDisplayTime = p.display_time * 1000;
     currentImageIndex = null; 
     
-    updateDropdownLabel(p.name, p.artworks?.length || 0);
+    updateDropdownLabel(p.name, p.artwork_count ?? p.artworks?.length ?? 0);
     showPlaylistTitle(currentPlaylist);
     startDisplayCycle();
 }
@@ -442,7 +442,7 @@ function initCustomDropdown() {
 
 async function refreshPlaylists(isInitial = false) {
     try {
-        const response = await fetch(`${API_BASE}/playlists`);
+        const response = await fetch(`${API_BASE}/playlists?summary=1`);
         const playlists = await response.json();
         if (playlists.length === 0) {
             setEmptyState(true);   // C7: no collections at all → show guidance, never a silent black screen
@@ -471,11 +471,11 @@ async function refreshPlaylists(isInitial = false) {
                         preferredName = pref.playlist;
                     } catch (e) { /* offline/early boot — fall through to default below */ }
                     activePlaylist = playlists.find(p => p.name === preferredName)
-                                  || playlists.find(p => (p.artworks?.length || 0) > 0) || playlists[0];
+                                  || playlists.find(p => (p.artwork_count ?? p.artworks?.length ?? 0) > 0) || playlists[0];
                 }
                 currentPlaylist = activePlaylist.name;
                 currentDisplayTime = activePlaylist.display_time * 1000;
-                updateDropdownLabel(activePlaylist.name, activePlaylist.artworks?.length || 0);
+                updateDropdownLabel(activePlaylist.name, activePlaylist.artwork_count ?? activePlaylist.artworks?.length ?? 0);
                 updateModeButtonUI();
                 showPlaylistTitle(currentPlaylist);
                 startDisplayCycle();
@@ -503,13 +503,13 @@ function populatePlaylistSelect(playlists) {
     playlists.forEach(p => {
         const div = document.createElement('div');
         div.className = `dropdown-option ${p.name === currentPlaylist ? 'active' : ''}`;
-        div.textContent = `${p.name} (${p.artworks?.length || 0})`;
+        div.textContent = `${p.name} (${p.artwork_count ?? p.artworks?.length ?? 0})`;
         div.onclick = (e) => {
             e.stopPropagation();
             currentPlaylist = p.name;
             currentDisplayTime = p.display_time * 1000;
             currentImageIndex = null;
-            updateDropdownLabel(p.name, p.artworks?.length || 0);
+            updateDropdownLabel(p.name, p.artwork_count ?? p.artworks?.length ?? 0);
             optionsContainer.classList.add('hidden');
             showPlaylistTitle(currentPlaylist);
             startDisplayCycle();

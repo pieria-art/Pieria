@@ -67,7 +67,7 @@ Module.register("MMM-Pieria", {
 	// server for its playlists and use the first — so the module works out of the box.
 	async resolvePlaylist() {
 		if (this.resolvedPlaylist) return this.resolvedPlaylist;
-		const lists = await this.getJson(`${this.config.serverUrl.replace(/\/+$/, "")}/playlists`);
+		const lists = await this.getJson(`${this.config.serverUrl.replace(/\/+$/, "")}/playlists?summary=1`);
 		if (!Array.isArray(lists) || !lists.length || !lists[0].name) {
 			throw new Error("no playlists on server");
 		}

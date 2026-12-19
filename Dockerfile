@@ -1,12 +1,12 @@
-# Use the official Python 3.11-slim image for a small footprint, on Debian BOOKWORM — the same Debian
-# release as Raspberry Pi OS on the appliance (the floating `3.11-slim` tag moved to trixie upstream; 1.0
-# deliberately stays on bookworm). Pinned by multi-arch index digest so the resolved patch level is
-# checkable from the repo: python:3.11.18-slim-bookworm as of 2026-11-28
-# (`docker buildx imagetools inspect python:3.11.18-slim-bookworm`), past the 3.11.13 floor that closes
+# Official Python 3.11-slim image for a small footprint, on Debian TRIXIE (13) since 1.1.5 (ADR-154,
+# supersedes ADR-132's bookworm pin) — the same Debian release as new appliance images (ADR-149). Its
+# OpenSSL 3.5 gives outbound HTTPS hybrid post-quantum key exchange. Pinned by multi-arch index digest so
+# the resolved patch level is checkable from the repo: python:3.11.18-slim-trixie
+# (`docker buildx imagetools inspect python:3.11.18-slim-trixie`), past the 3.11.13 floor that closes
 # the tarfile-extraction-filter CVE cluster (CVE-2024-12718, CVE-2025-4138/4330/4517).
 # Because of the digest pin a plain rebuild never picks up Debian security fixes; Dependabot
 # (.github/dependabot.yml) proposes digest bumps weekly.
-FROM python:3.11.18-slim-bookworm@sha256:ef56ae98435cc40d8a27020b0b32a9941515acd5840f0fba34858bb34dd362d1
+FROM python:3.11.18-slim-trixie@sha256:d53230baf257e695b3d3096b8bfe47bb24ebde171eb74b9d3c5164cf017849cf
 
 # Set the working directory inside the container
 WORKDIR /app
@@ -14,7 +14,12 @@ WORKDIR /app
 # Install system dependencies if needed (e.g., for Pillow). `upgrade` first: the official base image lags
 # Debian security (2026-11-28: a fresh 3.11.18 digest still missed 5 deb12 security fixes), so every
 # build takes whatever Debian has published since the base was cut.
-RUN apt-get update && apt-get upgrade -y --no-install-recommends \
+# PIERIA_RELEASE: the appliance updater rebuilds with Docker's cache, which would reuse this layer and
+# skip Debian fixes. Bumping the default each release (a test pins it to config.APP_VERSION) changes the
+# RUN text and so misses the cache.
+ARG PIERIA_RELEASE=1.1.4
+RUN echo "apt layer for Pieria ${PIERIA_RELEASE}" \
+    && apt-get update && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends \
     build-essential \
     && rm -rf /var/lib/apt/lists/*

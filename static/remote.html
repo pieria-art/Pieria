@@ -502,7 +502,7 @@
 
         async function fetchPlaylists() {
             try {
-                const response = await fetch(`${API_BASE}/playlists`);
+                const response = await fetch(`${API_BASE}/playlists?summary=1`);
                 const playlists = await response.json();
                 renderGrid(playlists);
             } catch (err) { console.error('Fetch failed', err); }
@@ -518,7 +518,7 @@
                 // textContent, not innerHTML — collection names are user data and must not render as markup.
                 btn.textContent = (p.name || '') + ' ';
                 const span = document.createElement('span');
-                const n = p.artworks?.length || 0;
+                const n = p.artwork_count ?? p.artworks?.length ?? 0;
                 span.textContent = n === 1 ? '1 piece' : `${n} pieces`;   // R4: pluralize
                 btn.appendChild(span);
                 if (n === 0) {   // R4: an empty collection would blank the display — don't let it be tapped
