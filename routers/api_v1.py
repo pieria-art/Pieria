@@ -763,7 +763,7 @@ def build_v1_app() -> FastAPI:
         description=("Control and read your Pieria. Every request needs `Authorization: Bearer <token>` "
                      "(mint one in Admin -> API & Integrations). Within v1 changes are additive only: "
                      "clients must ignore unknown fields and tolerate new enum values."),
-        **docs)
+        telemetry=config.FASTAPI_TELEMETRY_OFF, **docs)
     sub.include_router(router)
     sub.add_exception_handler(ApiError, _api_error_handler)
     sub.add_exception_handler(StarletteHTTPException, _http_error_handler)

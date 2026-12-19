@@ -42,7 +42,14 @@ import federation  # noqa: F401 — tests/test_federation.py + tests/test_publis
 
 # ARTWORK_ROOT + STATIC_DIR are used below (static mounts); LIBRARY_DIR is kept bound because
 # tests/test_display_image.py, test_factory_reset.py + test_playlist_resume.py monkeypatch it.
-from config import APP_VERSION, ARTWORK_ROOT, DEMO_MODE, LIBRARY_DIR, STATIC_DIR  # noqa: F401
+from config import (  # noqa: F401
+    APP_VERSION,
+    ARTWORK_ROOT,
+    DEMO_MODE,
+    FASTAPI_TELEMETRY_OFF,
+    LIBRARY_DIR,
+    STATIC_DIR,
+)
 
 # Targeted WebSocket connection registry (shared by the ws + remote push paths).
 from core.connections import ConnectionManager, manager  # noqa: F401
@@ -107,7 +114,8 @@ from routers.ws import router as ws_router
 # Demo mode also turns off FastAPI's own introspection surface (/docs, /redoc, /openapi.json) — they're
 # not app routes core/demo.py's gate can pattern-match, so the only clean "off" is never registering them.
 _demo_docs_kwargs = {"docs_url": None, "redoc_url": None, "openapi_url": None} if DEMO_MODE else {}
-app = FastAPI(title="Pieria", version=APP_VERSION, lifespan=lifespan, **_demo_docs_kwargs)
+app = FastAPI(title="Pieria", version=APP_VERSION, lifespan=lifespan,
+              telemetry=FASTAPI_TELEMETRY_OFF, **_demo_docs_kwargs)
 
 
 # --- M4: body-size cap enforced BEFORE Starlette parses/spools multipart (ADR-119 audit, 2026-09-22) --
