@@ -922,6 +922,40 @@ def test_sec_fetch_site_alone_opens_only_the_list_route(env, monkeypatch):
                   headers={**ADMIN, **sfs}).status_code == 201          # a real same-origin browser POST
 
 
+def test_list_accepts_a_same_origin_referer_over_plain_http(env, monkeypatch):
+    """Browsers send no Sec-Fetch-*/Origin on a same-origin GET to a plain-http LAN address; Referer is
+    the only signal. Accepted for the list only, and the body never carries a secret."""
+    c, db = env
+    monkeypatch.setattr(config, "APPLIANCE_UPDATE_TOKEN", "")
+    _, plaintext = api_tokens.mint_token(db, "HA", ["read"])
+    r = c.get("/api/settings/api-tokens", headers={"Referer": "http://testserver/admin"})
+    assert r.status_code == 200 and len(r.json()) == 1
+    assert plaintext not in r.text and "token" not in r.json()[0]
+
+
+@pytest.mark.parametrize("headers", [
+    {"Referer": "http://evil.example/admin"},
+    {},
+    {"Referer": "http://[bad"},
+    {"Referer": "http://testserver:9999/admin"},
+    {"Referer": "http://testserver/admin", "Sec-Fetch-Site": "cross-site"},
+    {"Referer": "http://testserver/admin", "Origin": "http://evil.example"},
+])
+def test_list_refuses_untrusted_referer_combinations(env, monkeypatch, headers):
+    c, _ = env
+    monkeypatch.setattr(config, "APPLIANCE_UPDATE_TOKEN", "")
+    assert c.get("/api/settings/api-tokens", headers=headers).status_code == 403
+
+
+def test_referer_never_opens_mint_or_revoke(env, monkeypatch):
+    c, _ = env
+    monkeypatch.setattr(config, "APPLIANCE_UPDATE_TOKEN", "")
+    ref = {"Referer": "http://testserver/admin"}
+    assert c.post("/api/settings/api-tokens", json={"name": "x", "scopes": ["read"]},
+                  headers=ref).status_code == 403
+    assert c.delete("/api/settings/api-tokens/1", headers=ref).status_code == 403
+
+
 # --- A2 review fixes ----------------------------------------------------------------------------------
 
 def test_paused_hold_survives_a_ws_disconnect_and_reconnect(env):
