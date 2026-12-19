@@ -71,6 +71,10 @@ const globalConfig = {
     shuffle: urlParams.get('shuffle') !== null ? urlParams.get('shuffle') === 'true' : null
 };
 
+// Panel-sized images: ask /next-image for a window of the artwork cropped to this screen (core/panel.py)
+// instead of decoding the whole 7680 px derivative. `?panel=off` opts out (always the full image).
+const PANEL_IMAGES = urlParams.get('panel') !== 'off';
+
 const DEFAULT_SETTINGS = {
     cycle_time: 30,
     mode: 'ken-burns',
@@ -599,6 +603,13 @@ async function fetchAndTransition(direction = 1, isSkipped = false, showArtworkI
         if (globalConfig.shuffle !== null) {
             params.append('shuffle', globalConfig.shuffle.toString());
         }
+        // Device pixels of the artwork layer. clientWidth/Height are layout sizes, so they are already
+        // the rotated dimensions under body.force-portrait (the CSS transform doesn't change them).
+        const layerEl = document.getElementById(`artwork-${activeLayerId}`);
+        const dpr = window.devicePixelRatio || 1;
+        const sw = layerEl ? Math.round(layerEl.clientWidth * dpr) : 0;
+        const sh = layerEl ? Math.round(layerEl.clientHeight * dpr) : 0;
+        if (PANEL_IMAGES && sw > 0 && sh > 0) params.append('screen', `${sw}x${sh}`);
 
         const response = await fetch(`${API_BASE}/next-image?${params.toString()}`);
         if (gen !== cycleGen) return gen;                   // a newer transition started — don't clobber it
@@ -649,10 +660,13 @@ async function fetchAndTransition(direction = 1, isSkipped = false, showArtworkI
         // rapid burst of advances converges on the last one: matching image + matching placard.
         // The placard TEXT is swapped here too, not before: the old placard takes 0.8 s to fade out and would
         // otherwise show the new title over the old image for that whole fade.
+        // contain-matte always shows the whole image; the panel window only serves ken-burns/static-crop.
+        const panel = (PANEL_IMAGES && data.panel_image && displayMode !== 'contain-matte')
+            ? { url: `${API_BASE}${data.panel_image.url}`, origin: data.panel_image.origin } : null;
         performCrossfade(currentImageUrl, data.crop, currentFocal, gen, () => {
             updatePlacard(data.metadata);
             showPlacardFlow(waitTime, showTime);
-        });
+        }, panel);
 
     } catch (error) { console.error('[Client] Transition Error:', error.message); }
     return gen;
@@ -756,37 +770,67 @@ function updatePlacard(metadata) {
     });
 }
 
-function performCrossfade(imageUrl, cropData, focal, gen, onLoaded) {
+function performCrossfade(imageUrl, cropData, focal, gen, onLoaded, panel = null) {
     const targetLayerId = activeLayerId === 1 ? 2 : 1;
     const activeLayer = document.getElementById(`artwork-${activeLayerId}`);
     const targetLayer = document.getElementById(`artwork-${targetLayerId}`);
-    const img = new Image();
-    img.src = imageUrl;
-    img.onload = () => {
-        // E2: this load is async and un-awaited by the caller, so a still-newer advance can start (and
-        // win) before it resolves. Without this check a slow-loading stale image can finish AFTER a
-        // faster newer one and clobber the canvas back to the wrong artwork — discard it instead; the
-        // newer transition's own performCrossfade call already painted (or will paint) the real image.
-        if (gen !== cycleGen) return;
-        const matteLayer = document.getElementById('matte-layer');
-        if (displayMode === 'contain-matte') matteLayer.style.backgroundImage = `url('${imageUrl}')`;
-        targetLayer.style.backgroundImage = `url('${imageUrl}')`;
-        applyModeStyles(targetLayer, img, cropData, focal);
-        targetLayer.classList.add('active');
-        activeLayer.classList.remove('active');
-        activeLayerId = targetLayerId;
-        firstLoad = false;
-        // C5: don't yank the controls out from under a viewer who's mid-interaction when the cycle
-        // advances — keep them up while the playlist dropdown is open or the controls are hovered.
-        const options = document.getElementById('playlist-options');
-        const controls = document.getElementById('controls');
-        const isOptionsOpen = options && !options.classList.contains('hidden');
-        const isHovering = controls && controls.matches(':hover');
-        if (!isOptionsOpen && !isHovering) {
-            document.body.classList.remove('controls-visible');
-        }
-        if (onLoaded) onLoaded();
+    // `usePanel`: load the server-cropped window (panel) instead of the full image. A panel that fails
+    // to load falls back to the full image once; so does one whose mode flipped to contain-matte while
+    // it was in flight.
+    const load = (usePanel) => {
+        const img = new Image();
+        img.src = usePanel ? panel.url : imageUrl;
+        img.onerror = () => { if (usePanel && gen === cycleGen) load(false); };
+        img.onload = () => {
+            // E2: this load is async and un-awaited by the caller, so a still-newer advance can start (and
+            // win) before it resolves. Without this check a slow-loading stale image can finish AFTER a
+            // faster newer one and clobber the canvas back to the wrong artwork — discard it instead; the
+            // newer transition's own performCrossfade call already painted (or will paint) the real image.
+            if (gen !== cycleGen) return;
+            if (usePanel && displayMode === 'contain-matte') { load(false); return; }
+            const matteLayer = document.getElementById('matte-layer');
+            if (displayMode === 'contain-matte') matteLayer.style.backgroundImage = `url('${imageUrl}')`;
+            targetLayer._fullUrl = imageUrl;
+            targetLayer._panel = usePanel ? panel.origin : null;
+            if (usePanel) {
+                targetLayer.style.backgroundImage = `url('${panel.url}')`;
+                applyPanelStyles(targetLayer, panel.origin);
+            } else {
+                targetLayer.style.backgroundImage = `url('${imageUrl}')`;
+                applyModeStyles(targetLayer, img, cropData, focal);
+            }
+            targetLayer.classList.add('active');
+            activeLayer.classList.remove('active');
+            activeLayerId = targetLayerId;
+            firstLoad = false;
+            // C5: don't yank the controls out from under a viewer who's mid-interaction when the cycle
+            // advances — keep them up while the playlist dropdown is open or the controls are hovered.
+            const options = document.getElementById('playlist-options');
+            const controls = document.getElementById('controls');
+            const isOptionsOpen = options && !options.classList.contains('hidden');
+            const isHovering = controls && controls.matches(':hover');
+            if (!isOptionsOpen && !isHovering) {
+                document.body.classList.remove('controls-visible');
+            }
+            if (onLoaded) onLoaded();
+        };
     };
+    load(!!panel);
+}
+
+// A panel image IS the window the screen shows (server-side, core/panel.py mirroring applyCropBox / CSS
+// cover), so the layer just covers with it, anchored on the focal point's element-space position
+// (`origin`, percent) — and Ken Burns zooms around that same point.
+function applyPanelStyles(element, origin) {
+    if (element._kbAnim) { element._kbAnim.cancel(); element._kbAnim = null; }
+    element.style.backgroundSize = 'cover';
+    element.style.backgroundPosition = `${origin.x}% ${origin.y}%`;
+    if (displayMode === 'ken-burns') {
+        startKenBurns(element, 0.5, 0.5, null, null, origin);
+    } else {
+        element.style.transform = 'none';
+        element.style.transformOrigin = '';
+    }
 }
 
 // Pick the authored crop whose key ratio is nearest this screen's ratio. Mirrors
@@ -905,7 +949,7 @@ function applyModeStyles(element, img, cropData, focal) {
 // central that point is — full cinematic drift for centered subjects, near-pure zoom for edge
 // subjects, so a portrait's head is never panned out of frame. Default focal (0.5, 0.5) ⇒ the
 // prior centered zoom-and-drift.
-function startKenBurns(element, fx, fy, img, box) {
+function startKenBurns(element, fx, fy, img, box, panelOrigin = null) {
     const SCALE = 1.12, BASE_DRIFT = 4;           // zoom depth + max drift (% of layer)
     // With an authored crop the composition is already chosen, so Ken Burns pans WITHIN it: the
     // background is laid out to the crop (window anchored on the focal point) and the transform
@@ -913,10 +957,14 @@ function startKenBurns(element, fx, fy, img, box) {
     // subject. Without one, this is byte-for-byte the previous behaviour.
     let ax = fx, ay = fy;
     const placed = box && img && applyCropBox(element, img, box, fx, fy);
-    const cropped = !!placed;
+    let cropped = !!placed;
     if (placed) {
         ax = placed.ox / 100;
         ay = placed.oy / 100;
+    } else if (panelOrigin) {                     // server-cropped panel image: layout already done
+        ax = panelOrigin.x / 100;
+        ay = panelOrigin.y / 100;
+        cropped = true;
     }
     const cx = 1 - 2 * Math.abs(ax - 0.5);        // centrality: 1 at center → 0 at the edge
     const cy = 1 - 2 * Math.abs(ay - 0.5);
@@ -962,7 +1010,23 @@ function setMode(mode) {
     const activeLayer = document.getElementById(`artwork-${activeLayerId}`);
     const activeImg = new Image();
     const urlMatch = activeLayer.style.backgroundImage.match(/url\(['"]?(.*?)['"]?\)/);
-    if (urlMatch && urlMatch[1]) {
+    if (activeLayer._panel) {
+        // The layer holds a server-cropped window, not the whole image — applyModeStyles can't use it.
+        const tok = activeLayer._panel;
+        if (mode === 'contain-matte') {
+            // contain-matte shows the piece whole: swap the full image in, then lay it out as usual.
+            const full = activeLayer._fullUrl;
+            activeImg.src = full;
+            activeImg.onload = () => {
+                if (activeLayer._panel !== tok || displayMode !== mode) return;   // layer moved on
+                activeLayer.style.backgroundImage = `url('${full}')`;
+                activeLayer._panel = null;
+                applyModeStyles(activeLayer, activeImg, currentCropData, currentFocal);
+            };
+        } else {
+            applyPanelStyles(activeLayer, tok);
+        }
+    } else if (urlMatch && urlMatch[1]) {
         activeImg.src = urlMatch[1];
         activeImg.onload = () => applyModeStyles(activeLayer, activeImg, currentCropData, currentFocal);
     }

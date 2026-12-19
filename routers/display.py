@@ -23,6 +23,13 @@ from config import LIBRARY_DIR
 from core.demo import normalize_display_id
 from core.licensing import LICENSE_NAMES, normalize_license, requires_attribution
 from core.media import lookup_artwork_filename, peek_canvas_image, render_canvas_image, run_image_work
+from core.panel import (
+    PanelInputs,
+    build_panel_payload,
+    lookup_panel_inputs,
+    parse_screen,
+    render_panel_image,
+)
 from core.playback import _playlist_name_if_playable, select_next_image_sync, touch_active_display
 from core.settings_util import (
     _HHMM_RE,
@@ -59,6 +66,27 @@ async def get_artwork_display(artwork_id: int):
     if not path.exists(): raise HTTPException(404)
     data = await run_image_work(render_canvas_image, path, artwork_id,
                                  cache_check=lambda: peek_canvas_image(path, artwork_id))
+    return Response(content=data, media_type="image/jpeg")
+
+
+@router.get("/artworks/{artwork_id}/panel.jpg")
+async def get_artwork_panel(artwork_id: int, screen: Optional[str] = Query(None)):
+    """The window of the display derivative a `screen`=WxH element shows (Ken Burns zoom included),
+    downscaled to ceil(screen*1.12) and never upscaled — see core/panel.py. NOT cached on disk: the
+    immutable browser cache (.jpg + ?v=) is the cache. 404 in demo mode (arbitrary visitor screens must
+    not trigger renders on a small public box) and for hand-cropped works (the client never asks).
+
+    M6: no Depends(get_db); the session in lookup_panel_inputs is closed before the render."""
+    if config.DEMO_MODE:
+        raise HTTPException(404)
+    dims = parse_screen(screen)
+    if dims is None:
+        raise HTTPException(400, detail="screen must be WxH, each side 64..7680")
+    inputs = await run_in_threadpool(lookup_panel_inputs, artwork_id)
+    path = LIBRARY_DIR / inputs.filename
+    if not path.exists(): raise HTTPException(404)
+    data = await run_image_work(render_panel_image, path, artwork_id, inputs, dims)
+    if data is None: raise HTTPException(404, detail="no panel image for this work")
     return Response(content=data, media_type="image/jpeg")
 
 
@@ -132,12 +160,30 @@ def get_next_image(
                                             "display is paused (the auto-advance timer never sets this)."),
     artwork_id: Optional[int] = Query(None, ge=1, le=2**63 - 1, description="Show this approved artwork now (the Canvas's "
                                                          "`show_artwork` command), then carry on from it."),
+    screen: Optional[str] = Query(None, description="WxH device pixels of the Canvas artwork layer (each side "
+                                  "64..7680; malformed = ignored). Adds `panel_image` to the payload (core/panel.py); "
+                                  "absent in demo mode."),
     db: Session = Depends(get_db)
 ):
     """Stateful next-image selection — thin route over core.playback.select_next_image."""
     display_id = normalize_display_id(display_id)
-    return select_next_image_sync(playlist_name, shuffle, display_id, direction, db,
+    info = select_next_image_sync(playlist_name, shuffle, display_id, direction, db,
                                   manual=manual, show_artwork_id=artwork_id)
+    # Canvas-only addition, layered on here so the e-ink pull / API v1 (which call the selection brain
+    # directly) never see it. Without a usable `screen` the payload is exactly what it always was.
+    dims = None if config.DEMO_MODE else parse_screen(screen)
+    if dims is not None:
+        art = db.query(ArtworkModel).filter(ArtworkModel.id == info["metadata"]["id"]).first()
+        panel = None
+        if art is not None:
+            path = LIBRARY_DIR / art.filename
+            try:
+                version = int(path.stat().st_mtime)
+            except OSError:
+                version = 0
+            panel = build_panel_payload(PanelInputs.from_art(art), art.id, path, dims, version)
+        info["panel_image"] = panel
+    return info
 
 
 def _select_for_pull(display_id: str, playlist: Optional[str], shuffle: Optional[bool]) -> tuple:
