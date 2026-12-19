@@ -5,7 +5,7 @@
 #
 # Update:  docker compose pull && docker compose up -d
 # Pin a version instead of following `latest`: change the image tag below, e.g.
-#   image: ghcr.io/pieria-art/pieria:1.1.4     (or :1.1 to follow patch releases only)
+#   image: ghcr.io/pieria-art/pieria:1.1.5     (or :1.1 to follow patch releases only)
 # Images are multi-arch (linux/amd64 + linux/arm64). The appliance and demo compose files still build
 # from source — this file is only for running the brain on a plain Docker host.
 services:
