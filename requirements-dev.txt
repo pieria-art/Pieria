@@ -9,7 +9,7 @@ pytest-timeout==2.4.0
 respx==0.23.1
 # Dev-only linter/formatter (config in pyproject.toml). Never shipped — the Docker
 # image installs requirements.txt only.  ruff check .   |   ruff check --fix .
-ruff==0.17.6
+ruff==0.17.7
 
 # Maintainer/test-only. NEVER installed into the Docker image (which installs requirements.txt alone),
 # and epaper.py stays PIL-only because it runs on the Pi inside the render. Declared here because
