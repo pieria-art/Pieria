@@ -26,6 +26,10 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 5
+    ignore:
+      # numpy 2.5+ needs Python >=3.12; we are on 3.11.
+      - dependency-name: numpy
+        versions: [">=2.5"]
     groups:
       pip-minor-patch:
         update-types: ["minor", "patch"]

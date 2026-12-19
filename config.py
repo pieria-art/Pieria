@@ -121,3 +121,9 @@ DEMO_DEFAULT_PLAYLIST = os.getenv("SD_DEMO_DEFAULT_PLAYLIST", "").strip()
 # random token into .env on first run if one isn't already present, so an appliance box always ends up
 # with one configured; a warning is logged only in the (unexpected) case none is set at request time.
 APPLIANCE_UPDATE_TOKEN = os.getenv("SD_APPLIANCE_UPDATE_TOKEN", "").strip()
+
+# FastAPI 0.165+ ships native OpenTelemetry instrumentation, on by default. Pieria promises no cloud
+# calls / no telemetry, so switch every part off explicitly: an env var (FASTAPI_OTEL_AUTO_CONFIGURE)
+# or a later change of FastAPI's defaults must not be able to turn it on.
+FASTAPI_TELEMETRY_OFF = {"tracing": False, "metrics": False, "logs": False,
+                         "operation_spans": False, "auto_configure": False}
