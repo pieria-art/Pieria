@@ -243,6 +243,17 @@ def test_update_app_without_a_ref_tracks_origin_main(h):
     assert "[dry-run] systemctl restart getty@tty1" in h.log
 
 
+def test_update_app_and_scripts_prune_dangling_only_under_dry_run(h):
+    for action in ("update-app", "update-scripts"):
+        h.request(action)
+        h.run()
+        assert h.status["state"] == "done"
+        assert "[dry-run] timeout 120 docker image prune -f" in h.log
+        assert "[dry-run] timeout 300 docker builder prune -f --filter until=24h" in h.log
+        for bad in ("prune -a", "--all", "system prune", "volume"):
+            assert bad not in h.log
+
+
 def test_update_app_refuses_a_ref_that_is_not_a_real_tag(h):
     # The endpoint's regex is the first gate; this is the authoritative one.
     h.request("update-app", ref="v9.9.9")
