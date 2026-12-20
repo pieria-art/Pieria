@@ -320,7 +320,11 @@ async function refreshApiTokens() {
     if (!box) return;
     try {
         const res = await fetch(`${API_BASE}/api/settings/api-tokens`);
-        if (!res.ok) throw new Error(res.status);
+        if (!res.ok) {
+            const b = await res.json().catch(() => ({}));
+            showToast(typeof b.detail === 'string' ? b.detail : 'Could not load tokens', 'error');
+            throw new Error(res.status);
+        }
         const rows = await res.json();
         box.innerHTML = rows.length
             ? rows.map(_apiTokenRowHTML).join('')
@@ -398,8 +402,10 @@ async function revokeApiToken(id, name) {
     if (!ok) return;
     try {
         const res = await fetch(`${API_BASE}/api/settings/api-tokens/${encodeURIComponent(id)}`, { method: 'DELETE' });
-        if (!res.ok) throw new Error(res.status);
-        showToast('Token revoked', 'success');
+        if (!res.ok) {
+            const b = await res.json().catch(() => ({}));
+            showToast(typeof b.detail === 'string' ? b.detail : 'Could not revoke the token', 'error');
+        } else showToast('Token revoked', 'success');
     } catch (e) { showToast('Could not revoke the token', 'error'); }
     refreshApiTokens();
 }

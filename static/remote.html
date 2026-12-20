@@ -551,6 +551,10 @@
                     })
                 });
                 if (response.ok && window.navigator.vibrate) window.navigator.vibrate(50);
+                if (!response.ok) {
+                    const b = await response.json().catch(() => ({}));
+                    toast(typeof b.detail === 'string' ? b.detail : "Couldn't send that command");
+                }
             } catch (err) { console.error('Remote command failed', err); }
         }
 

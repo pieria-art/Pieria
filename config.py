@@ -3,6 +3,7 @@ Shared configuration constants for the Pieria application.
 Extracted from app.py to break circular import dependencies.
 """
 
+import logging
 import os
 import re
 from pathlib import Path
@@ -95,6 +96,29 @@ RESTORE_DIR = Path(os.getenv("SD_RESTORE_DIR", "data/_restore"))
 # carry an Origin allowlist check (see app.py). Same-origin (the kiosk's own page) is always allowed;
 # add extra LAN origins here only to drive the API cross-origin from another device.
 ALLOWED_ORIGINS = [o.strip() for o in os.getenv("SD_ALLOWED_ORIGINS", "").split(",") if o.strip()]
+# Extra Host names trusted over plain http (exact, or ".example.com" for any subdomain). IPs, localhost,
+# single-label names and .local/.lan/... are always trusted (core/security.py; anti DNS-rebinding).
+def _parse_allowed_hosts(raw: str) -> list[str]:
+    """Normalise what people type: strip scheme/path/port/trailing dot, `*.x.com` -> `.x.com`."""
+    out, bad = [], []
+    for e in raw.split(","):
+        e = e.strip().lower()
+        if not e:
+            continue
+        v = e.split("://", 1)[-1].split("/", 1)[0]
+        v = re.sub(r":[0-9]*$", "", v).rstrip(".")
+        if v.startswith("*."):
+            v = v[1:]
+        if re.fullmatch(r"\.?[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?(\.[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?)*", v):
+            out.append(v)
+        else:
+            bad.append(e)
+    if bad:
+        logging.getLogger(__name__).warning("Ignoring invalid SD_ALLOWED_HOSTS entries: %s", ", ".join(bad))
+    return out
+
+
+ALLOWED_HOSTS = _parse_allowed_hosts(os.getenv("SD_ALLOWED_HOSTS", ""))
 
 # --- Public demo mode (demo.pieria.org) -----------------------------------------------------------
 # SD_DEMO_MODE=1 puts the app behind a default-DENY ASGI gate (core/demo.py) so an anonymous internet

@@ -28,7 +28,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from core import api_tokens
-from core.security import _origin_allowed
+from core.security import HOST_HINT, _origin_allowed, host_trusted
 from database import get_db
 from routers.health import require_trusted_request
 
@@ -42,23 +42,27 @@ def _browser_same_origin_get(request: Request) -> bool:
     if request.headers.get("origin"):
         return False                      # an Origin is judged by require_trusted_request, never rescued
     sfs = request.headers.get("sec-fetch-site", "").strip().lower()
-    if sfs:
-        return sfs == "same-origin"       # an explicit other value (cross-site, same-site, none) is final
+    if sfs:                               # script can't set it and browsers omit it on plain http: final
+        return sfs == "same-origin"
+    host = request.headers.get("host", "")
     referer = request.headers.get("referer", "")
+    origin = ""
     try:
         parts = urlsplit(referer)
-        if parts.scheme not in ("http", "https") or not parts.netloc:
-            return False
-        origin = f"{parts.scheme}://{parts.netloc}"
+        if parts.scheme in ("http", "https") and parts.netloc:
+            origin = f"{parts.scheme}://{parts.netloc}"
     except ValueError:                    # malformed (e.g. "http://[bad") -> refuse, never raise
         return False
-    return _origin_allowed(origin, request.headers.get("host", ""))
+    return bool(origin) and _origin_allowed(origin, host)
 
 
 def _gate(request: Request, x_appliance_token: Optional[str], browser_get_ok: bool = False) -> None:
     if browser_get_ok and _browser_same_origin_get(request):
         return
-    require_trusted_request(request, x_appliance_token, detail=_DETAIL)
+    detail = _DETAIL
+    if browser_get_ok and not host_trusted(request.headers.get("host", "")):
+        detail = f"{_DETAIL}. {HOST_HINT}"     # no Origin on this GET, so host_refusal can't add it
+    require_trusted_request(request, x_appliance_token, detail=detail)
 
 
 class TokenMintRequest(BaseModel):

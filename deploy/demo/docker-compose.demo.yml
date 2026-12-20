@@ -18,6 +18,8 @@ services:
     # No `ports:` — only cloudflared and its Docker-network peers can reach :8000.
     environment:
       - SD_DEMO_MODE=1
+      # The demo also answers on plain http under its real name; trust it for the DNS-rebinding guard.
+      - SD_ALLOWED_HOSTS=demo.pieria.org
       - SD_DEMO_PACKS=${SD_DEMO_PACKS:-masterpieces,impressionism}
       - SD_DEMO_DEFAULT_PLAYLIST=${SD_DEMO_DEFAULT_PLAYLIST:-}
     command: ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2"]

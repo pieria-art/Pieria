@@ -11,6 +11,7 @@ Phase 4: Targeted WebSocket Routing for Multiple Displays.
 # so the name must remain bound here — or importing a helper/constant straight off `app`. Each such
 # import is tagged with the test(s) that depend on it; don't drop one without checking them first.
 import asyncio  # noqa: F401 — tests/test_download.py patches app_module.asyncio.sleep
+import json
 import logging
 
 import pillow_heif
@@ -75,6 +76,7 @@ from core.media import DERIVATIVES_DIR, DISPLAY_MAX_EDGE, USER_UPLOAD_MAX_BYTES 
 from core.security import (  # noqa: E402
     _PUBLIC_FEED_GET_PREFIXES,
     _origin_allowed,
+    host_refusal,
 )
 
 # Settings-table + schedule helpers (see core/settings_util.py); tests/test_schedule.py imports
@@ -324,7 +326,8 @@ class CorsAndOriginGuardMiddleware:
         host = headers_in.get("host", "")
         path = scope.get("path", "")
         method = scope.get("method", "GET")
-        allowed = _origin_allowed(origin, host)
+        sfs = headers_in.get("sec-fetch-site", "")
+        allowed = _origin_allowed(origin, host, sfs)
         # A CORS preflight advertises the real method it is clearing; judge against that, not OPTIONS.
         effective_method = (headers_in.get("access-control-request-method", "GET").upper()
                             if method == "OPTIONS" else method)
@@ -332,12 +335,13 @@ class CorsAndOriginGuardMiddleware:
 
         # The teeth: refuse a cross-origin state change from a browser tab (blocks the preflight too).
         if effective_method in _MUTATING_METHODS and origin and not allowed:
-            await send({
-                "type": "http.response.start",
-                "status": 403,
-                "headers": [(b"content-type", b"text/plain; charset=utf-8")],
-            })
-            await send({"type": "http.response.body", "body": b"cross-origin request blocked"})
+            hint = host_refusal(origin, host, sfs)
+            if hint:  # same origin, untrusted name: JSON so the admin page can show `detail`
+                ctype, body = b"application/json", json.dumps({"detail": hint}).encode()
+            else:
+                ctype, body = b"text/plain; charset=utf-8", b"cross-origin request blocked"
+            await send({"type": "http.response.start", "status": 403, "headers": [(b"content-type", ctype)]})
+            await send({"type": "http.response.body", "body": body})
             return
 
         extra_headers = []
