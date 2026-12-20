@@ -33,6 +33,10 @@ _MIN_REFRESH_SEC = 900          # never hit GitHub more than once per 15 min, ev
 _RELEASES_URL = f"https://api.github.com/repos/{config.UPDATE_REPO}/releases/latest"
 _UA = "Pieria-UpdateCheck"
 
+# A release tag we're willing to pass to the host updater — deliberately strict, semver-ish only.
+# Shared with routers/health.py (its request validation) so both gates agree.
+TAG_RE = re.compile(r"^v?\d+(\.\d+){0,3}(-[0-9A-Za-z.]+)?\Z", re.ASCII)
+
 
 def _parse_version(s: str) -> tuple | None:
     """A comparable tuple from a version/tag string, or None if it isn't parseable.
@@ -56,9 +60,24 @@ def _is_newer(latest: str, current: str) -> bool:
 
 def _read_cache() -> dict | None:
     try:
-        return json.loads(_CACHE.read_text())
-    except (OSError, json.JSONDecodeError):
+        data = json.loads(_CACHE.read_text())
+    except (OSError, ValueError):
         return None
+    return data if isinstance(data, dict) else None
+
+
+def default_release_ref() -> str:
+    """The release tag an "update app" with no explicit ref installs. Cache-only (no network), never
+    raises. A newer cached release wins; anything else (no/stale/malformed cache) → the running version,
+    i.e. a reinstall. Judged against the LIVE config.APP_VERSION, never the cache's own verdict."""
+    current = f"v{config.APP_VERSION}"
+    try:
+        latest = (_read_cache() or {}).get("latest")
+        if isinstance(latest, str) and TAG_RE.match(latest) and _is_newer(latest, config.APP_VERSION):
+            return latest
+    except Exception:  # noqa: BLE001 — cache may be any shape; fall back to the running version
+        pass
+    return current
 
 
 def _write_cache(payload: dict) -> None:

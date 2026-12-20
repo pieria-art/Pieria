@@ -254,3 +254,41 @@ def test_api_exposes_watchdog_state_and_survives_garbage(client, tmp_path, monke
     (tmp_path / "watchdog.json").write_text(json.dumps(
         {"checked_at": _now_iso(), "gave_up": 1, "gave_up_what": "display", "attempts": 6}))
     assert client.get("/api/health/host").json()["host"]["watchdog_state"]["state"] == "gave_up"
+
+
+# --- container_tz().matches_host: compared by UTC offset, not zone name ---------------------------
+
+@pytest.fixture
+def proc_tz(monkeypatch, tmp_path):
+    import os
+    import time as _t
+    monkeypatch.setattr(config, "APPLIANCE_DIR", tmp_path)
+
+    def setup(process_tz, host_tz="__absent__"):
+        monkeypatch.setenv("TZ", process_tz)
+        _t.tzset()
+        if host_tz != "__absent__":
+            (tmp_path / "conf.json").write_text(json.dumps({"values": {}, "host_timezone": host_tz}))
+    yield setup
+    monkeypatch.undo()           # restore TZ before re-reading it
+    if "TZ" not in os.environ:
+        os.environ.pop("TZ", None)
+    _t.tzset()
+
+
+@pytest.mark.parametrize("proc,host,expected", [
+    ("America/Chicago", "America/Chicago", True),
+    ("UTC", "Europe/London", False),          # ADR-118: equal in winter, differs in July only
+    ("UTC", "Etc/UTC", True),
+    ("UTC", "UTC", True),
+    ("America/Denver", "America/Phoenix", False),
+])
+def test_matches_host_compares_offsets(proc_tz, proc, host, expected):
+    proc_tz(proc, host)
+    assert host_health.container_tz()["matches_host"] is expected
+
+
+@pytest.mark.parametrize("host", [None, "", "Not/AZone", "../../etc/passwd"])
+def test_matches_host_is_none_when_the_host_zone_is_unusable(proc_tz, host):
+    proc_tz("UTC", host if host is not None else "__absent__")
+    assert host_health.container_tz()["matches_host"] is None

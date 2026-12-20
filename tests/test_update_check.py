@@ -151,3 +151,17 @@ async def test_cache_from_an_older_version_is_refreshed_even_when_throttled(appl
     assert not r.get("throttled")
     r2 = await uc.check_for_update(force=False)                # unforced reads also see the live version
     assert r2["current"] == "1.0.2"
+
+
+def test_default_release_ref_is_cache_only_and_never_raises(appliance_dir, monkeypatch):
+    monkeypatch.setattr(config, "APP_VERSION", "1.2.3")
+    assert uc.default_release_ref() == "v1.2.3"                       # no cache
+    appliance_dir.mkdir(parents=True)
+    (appliance_dir / "update-check.json").write_text(json.dumps({"latest": "v1.3.0", "update_available": False}))
+    assert uc.default_release_ref() == "v1.3.0"                       # live version decides, not the flag
+    (appliance_dir / "update-check.json").write_text(json.dumps({"latest": "v1.2.3"}))
+    assert uc.default_release_ref() == "v1.2.3"
+    for bad in ('{"latest": "v9.9.9; rm -rf /"}', '{"latest": 5}', "[1]", "{broken",
+                '{"latest": "v9.9.9\\n"}', '{"latest": "v\\u0669.0.0"}'):
+        (appliance_dir / "update-check.json").write_text(bad)
+        assert uc.default_release_ref() == "v1.2.3"
