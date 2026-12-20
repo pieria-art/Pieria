@@ -23,6 +23,7 @@ import host_health
 from core import appliance_settings
 from core.playback import _now_playing_artwork
 from core.security import _origin_allowed
+from core.update_check import TAG_RE, default_release_ref
 from database import get_db
 from models import ActiveDisplayModel, DisplayPlaybackSessionModel, RemoteCommandModel
 
@@ -96,7 +97,9 @@ _BUSY_WINDOW = timedelta(minutes=30)
 
 class ApplianceUpdateRequest(BaseModel):
     action: str
-    ref: Optional[str] = None   # ADR-071: the release tag to check out (update-app); None = origin/main
+    # ADR-071: the release tag to check out (update-app). Empty = the default release (newest known,
+    # else the running version); the literal "main" = explicit development install of origin/main.
+    ref: Optional[str] = None
     # Settings payloads. Each is validated against the SAME sd-conf validator the host will re-run;
     # only the fields ACTION_FIELDS declares for this action are ever copied into request.json.
     timezone: Optional[str] = None
@@ -197,7 +200,7 @@ def _migrate_display_id(db: Session, old_id: str, new_id: str) -> None:
 # A release tag we're willing to pass to the host updater. Deliberately strict — this string is handed
 # to `git` on the host (as an argument, never eval'd, and re-validated there against the real tag list),
 # but keeping the surface tiny here is the cheap first gate: semver-ish tags only.
-_REF_RE = __import__("re").compile(r"^v?\d+(\.\d+){0,3}(-[0-9A-Za-z.]+)?$")
+_REF_RE = TAG_RE
 
 
 def require_trusted_request(request: Request, x_appliance_token: Optional[str],
@@ -235,6 +238,12 @@ def appliance_update(req: ApplianceUpdateRequest, request: Request,
     require_trusted_request(request, x_appliance_token,
                             detail="appliance update requires a same-origin request or a valid token")
     ref = (req.ref or "").strip()
+    track_main = False
+    if req.action == "update-app":
+        if not ref:
+            ref = default_release_ref()
+        elif ref == "main":
+            track_main, ref = True, ""     # no ref in request.json = sd-update tracks origin/main
     if ref and not _REF_RE.match(ref):
         raise HTTPException(status_code=400, detail=f"invalid release ref: {ref!r}")
     fields = _collect_fields(req)
@@ -255,7 +264,7 @@ def appliance_update(req: ApplianceUpdateRequest, request: Request,
         conf = host_health.read_conf() or {}
         _migrate_display_id(db, (conf.get("values") or {}).get("DISPLAY_ID", ""), fields["display_id"])
 
-    logger.info(f"Appliance update queued: {req.action}{f' -> {ref}' if ref else ''} (nonce {nonce})")
+    logger.info(f"Appliance update queued: {req.action}{f' -> {ref}' if ref else ' -> origin/main' if track_main else ''} (nonce {nonce})")
     return {"status": "queued", "nonce": nonce}
 
 
@@ -302,7 +311,8 @@ async def appliance_update_check(refresh: bool = False):
     if not config.IS_APPLIANCE:
         raise HTTPException(status_code=403, detail="appliance update bridge not enabled")
     from core import update_check
-    return await update_check.check_for_update(force=refresh)
+    result = await update_check.check_for_update(force=refresh)
+    return {**result, "target": update_check.default_release_ref()}
 
 
 @router.get("/api/appliance/update/status")

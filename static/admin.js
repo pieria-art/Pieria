@@ -469,7 +469,8 @@ function enterDevices() {
 // ADR-071: surface "is there a newer release?" in the Maintenance panel. Notify-only — the user
 // decides when to apply. `force` triggers a live GitHub check (rate-limited server-side); the default
 // reads the daily-refreshed cache so opening the tab is cheap.
-let _latestReleaseTag = null;   // remembered so the Update button targets the release, not origin/main
+let _updateTarget = null;       // the server's default release tag, remembered so the button + confirm name it
+let _updateRunning = null;      // the running version's tag (v<current>); target !== this means an update
 async function refreshUpdateCheck(force) {
     const line = document.getElementById('update-check-line');
     const notes = document.getElementById('update-notes');
@@ -482,9 +483,11 @@ async function refreshUpdateCheck(force) {
         d = await res.json();
     } catch (e) { line.textContent = 'Couldn’t reach the update service.'; return; }
 
-    _latestReleaseTag = d.update_available ? d.latest : null;
+    _updateTarget = d.target || null;
+    _updateRunning = d.current ? `v${d.current}` : null;
+    const newer = d.target ? d.target !== _updateRunning : !!d.update_available;
     notes.style.display = 'none';
-    if (d.update_available) {
+    if (newer) {
         line.innerHTML = `⬆ <b style="color:#fbbf24;">Update available:</b> ` +
             `${_esc(d.latest_name || d.latest)} ` +
             `<span style="color:#64748b;">(you have v${_esc(d.current)})</span>`;
@@ -492,9 +495,6 @@ async function refreshUpdateCheck(force) {
             notes.style.display = 'block';
             notes.textContent = d.notes;
         }
-        // Retarget the existing Update App button at this release tag.
-        const b = document.getElementById('maint-update-app');
-        if (b) b.textContent = `⬆ Update to ${d.latest}`;
     } else if (d.no_releases) {
         line.innerHTML = `You’re on v${_esc(d.current)}. <span style="color:#64748b;">No published releases yet.</span>`;
     } else if (d.error && !d.latest) {
@@ -503,6 +503,9 @@ async function refreshUpdateCheck(force) {
         line.innerHTML = `✓ <span style="color:var(--success-color);">Up to date</span> ` +
             `<span style="color:#64748b;">(v${_esc(d.current)})</span>`;
     }
+    // The button always names the release it installs; with nothing newer it's a reinstall.
+    const b = document.getElementById('maint-update-app');
+    if (b && _updateTarget) b.textContent = newer ? `⬆ Update to ${_updateTarget}` : `↻ Reinstall ${_updateTarget}`;
 }
 window.refreshUpdateCheck = refreshUpdateCheck;
 
@@ -640,11 +643,18 @@ async function refreshHostHealth() {
 
 // --- Appliance maintenance: GUI-triggered host updates ----------------------
 let _maintPoll = null;
-function _updateAppPrompt() {
+function _updateAppPrompt(ref, explicit) {
     // Name the target so the confirm is honest about what's being installed.
-    return _latestReleaseTag
-        ? `Update to ${_latestReleaseTag} now? This installs that release and rebuilds — the display drops briefly while the container restarts.`
-        : 'Update the app now? This pulls the latest from origin/main and rebuilds — the display drops briefly while the container restarts.';
+    const tail = 'rebuilds — the display drops briefly while the container restarts.';
+    if (ref === 'main')
+        return `Install unreleased development code from origin/main? This is not a release and may be unfinished. It ${tail}`;
+    if (!ref)
+        return `Install the newest release this box knows about, or reinstall the current one? It ${tail} Your art and settings are kept.`;
+    if (explicit)
+        return `Install ${ref}? This installs that release and ${tail} Your art and settings are kept.`;
+    if (ref !== _updateRunning)
+        return `Update to ${ref} now? This installs that release and ${tail}`;
+    return `Reinstall ${ref}? This puts the released version back and rebuilds. Your art and settings are kept. The display drops briefly while the container restarts.`;
 }
 // Every confirm says what actually happens on the device. These actions are irreversible from a
 // browser — the box has no shell (ADR-064) — so a vague prompt is a trap, not a courtesy.
@@ -673,8 +683,14 @@ function _maintButtons(disabled) {
 async function applianceAction(action, extra = {}, opts = {}) {
     // `in`, not `||`: a null entry in the table means "this one needs no confirmation" and must not
     // fall through to the generic prompt.
+    // update-app: resolve ONE ref up front; the prompt and the request body both use exactly this value.
+    let ref = action === 'update-app' ? extra.ref : undefined;
+    if (action === 'update-app' && !ref) {
+        if (!_updateTarget) await refreshUpdateCheck(false);
+        ref = _updateTarget || undefined;
+    }
     const prompt = opts.prompt !== undefined ? opts.prompt
-        : (action === 'update-app' ? _updateAppPrompt()
+        : (action === 'update-app' ? _updateAppPrompt(ref, !!extra.ref)
             : (action in _MAINT_PROMPTS ? _MAINT_PROMPTS[action] : `Run ${action}?`));
     if (prompt !== null) {
         const ok = await confirmModal(prompt, {
@@ -688,10 +704,9 @@ async function applianceAction(action, extra = {}, opts = {}) {
     statusEl.textContent = '⏳ Queued…';
     _maintButtons(true);
     try {
-        // update-app targets the known release tag when there is one (ADR-071); otherwise the host
-        // helper falls back to origin/main.
+        // update-app sends the ref the prompt named (ADR-071); 'main' = deliberate origin/main install.
         const body = { action, ...extra };
-        if (action === 'update-app' && _latestReleaseTag) body.ref = _latestReleaseTag;
+        if (action === 'update-app' && ref) body.ref = ref;
         const res = await fetch(`${API_BASE}/api/appliance/update`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -935,12 +950,11 @@ function _renderDeviceSettings(host) {
         const ctz = host.container_tz || {};
         const appTz = (ctz.tzname && ctz.tzname[0]) || '—';
         const appNow = ctz.now ? ctz.now.replace('T', ' ') : '';
-        const disagree = hostTz !== '—' && appTz !== '—' && appTz !== 'UTC' && !hostTz.endsWith(appTz);
-        const utcButZoned = appTz === 'UTC' && hostTz !== '—' && hostTz !== 'UTC';
-        line.className = 'ds-hint' + ((disagree || utcButZoned) ? ' ds-warn' : '');
+        const disagree = ctz.matches_host === false;   // decided server-side, by UTC offset
+        line.className = 'ds-hint' + (disagree ? ' ds-warn' : '');
         line.innerHTML = `Device: <b>${_esc(hostTz)}</b> · app clock: <b>${_esc(appTz)}</b>` +
             (appNow ? ` (${_esc(appNow)})` : '') +
-            ((disagree || utcButZoned)
+            (disagree
                 ? ' — these disagree, so Night &amp; Quiet Hours may fire at the wrong time. Saving the zone fixes both.'
                 : ' · Night &amp; Quiet Hours follow this clock.');
     }

@@ -14,6 +14,8 @@ from app import app
 def client(tmp_path, monkeypatch):
     # Point the bridge at a throwaway dir so tests never touch the real ./data.
     monkeypatch.setattr(config, "APPLIANCE_DIR", tmp_path / "appliance")
+    from core import update_check
+    monkeypatch.setattr(update_check, "_CACHE", tmp_path / "appliance" / "update-check.json")
     # The admin GUI is same-origin; send what a browser sends so the N6 fail-closed gate lets it through.
     with TestClient(app, headers={"Origin": "http://testserver"}) as c:
         yield c
@@ -240,3 +242,94 @@ def test_no_origin_with_valid_token_is_allowed(appliance, monkeypatch):
         assert c.post("/api/appliance/update", json={"action": "reboot"}).status_code == 200
     with _bare(**{"X-Appliance-Token": "wrong"}) as c:
         assert c.post("/api/appliance/update", json={"action": "reboot"}).status_code == 403
+
+
+# --- update-app installs a release unless main is asked for explicitly ------------------------------
+
+def _cache(data, raw=None):
+    config.APPLIANCE_DIR.mkdir(parents=True, exist_ok=True)
+    (config.APPLIANCE_DIR / "update-check.json").write_text(raw if raw is not None else json.dumps(data))
+
+
+def _bump(minor=1):
+    v = [int(x) for x in config.APP_VERSION.split(".")[:3]]
+    return f"v{v[0]}.{v[1] + minor}.0"
+
+
+def test_update_app_without_ref_and_no_cache_reinstalls_the_running_version(appliance):
+    assert appliance.post("/api/appliance/update", json={"action": "update-app"}).status_code == 200
+    assert _req(appliance)["ref"] == f"v{config.APP_VERSION}"
+
+
+def test_update_app_without_ref_takes_a_newer_cached_release(appliance):
+    _cache({"latest": _bump()})
+    appliance.post("/api/appliance/update", json={"action": "update-app"})
+    assert _req(appliance)["ref"] == _bump()
+
+
+def test_update_app_without_ref_ignores_an_older_or_equal_cached_release(appliance):
+    for latest in ("v0.0.1", f"v{config.APP_VERSION}"):
+        _cache({"latest": latest})
+        appliance.post("/api/appliance/update", json={"action": "update-app"})
+        assert _req(appliance)["ref"] == f"v{config.APP_VERSION}"
+        (config.APPLIANCE_DIR / "status.json").unlink()
+
+
+@pytest.mark.parametrize("data,raw", [
+    ({"latest": "v9.9.9; rm -rf /"}, None),
+    ({"latest": 9}, None),
+    ({"latest": "v9.9.9\n"}, None),
+    ({"latest": "v\u0669.0.0"}, None),
+    ({"latest": None}, None),
+    ([1, 2], None),
+    (None, "{not json"),
+])
+def test_update_app_with_a_malformed_cache_reinstalls_the_running_version(appliance, data, raw):
+    _cache(data, raw)
+    assert appliance.post("/api/appliance/update", json={"action": "update-app"}).status_code == 200
+    assert _req(appliance)["ref"] == f"v{config.APP_VERSION}"
+
+
+def test_update_app_main_queues_no_ref(appliance):
+    _cache({"latest": _bump()})
+    assert appliance.post("/api/appliance/update", json={"action": "update-app", "ref": "main"}).status_code == 200
+    assert "ref" not in _req(appliance)
+
+
+def test_update_app_explicit_tag_is_unchanged(appliance):
+    _cache({"latest": _bump()})
+    appliance.post("/api/appliance/update", json={"action": "update-app", "ref": "v1.0.0"})
+    assert _req(appliance)["ref"] == "v1.0.0"
+
+
+@pytest.mark.parametrize("bad", ["Main", "main2", "v\u0669.0.0", "v1.0.0; rm", "../x", "origin/main"])
+def test_update_app_invalid_ref_is_a_400(appliance, bad):
+    assert appliance.post("/api/appliance/update", json={"action": "update-app", "ref": bad}).status_code == 400
+    assert not (config.APPLIANCE_DIR / "request.json").exists()
+
+
+def test_main_on_another_action_is_a_400(appliance):
+    assert appliance.post("/api/appliance/update", json={"action": "reboot", "ref": "main"}).status_code == 400
+
+
+def test_other_actions_without_ref_get_no_ref(appliance):
+    appliance.post("/api/appliance/update", json={"action": "reboot"})
+    assert "ref" not in _req(appliance)
+
+
+def test_check_endpoint_returns_the_target(appliance):
+    _cache({"current": config.APP_VERSION, "latest": _bump(), "update_available": True,
+            "checked_at": datetime.now(UTC).isoformat()})
+    assert appliance.get("/api/appliance/update/check").json()["target"] == _bump()
+
+
+def test_check_endpoint_survives_a_list_in_the_cache_and_rewrites_it(appliance, monkeypatch):
+    from core import update_check as uc
+
+    async def fake():
+        return {"tag": "v0.0.1"}
+    monkeypatch.setattr(uc, "_fetch_latest_release", fake)
+    _cache(None, "[1, 2]")
+    r = appliance.get("/api/appliance/update/check")
+    assert r.status_code == 200
+    assert isinstance(json.loads((config.APPLIANCE_DIR / "update-check.json").read_text()), dict)

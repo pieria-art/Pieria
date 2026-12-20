@@ -245,13 +245,32 @@ def read_last_update_log(max_lines: int = 60):
     return None
 
 
+def _clock_matches_host():
+    """True/False: does this process's zone have the host's UTC offset now, mid-January and mid-July
+    (the two catch zones that differ only in DST rules)? None when unknowable. Never raises."""
+    try:
+        from zoneinfo import ZoneInfo
+        name = (read_conf() or {}).get("host_timezone")
+        if not isinstance(name, str) or not name.strip():
+            return None
+        host = ZoneInfo(name.strip())
+        year = datetime.now(UTC).year
+        stamps = [time.time(), datetime(year, 1, 15, 12, tzinfo=UTC).timestamp(),
+                  datetime(year, 7, 15, 12, tzinfo=UTC).timestamp()]
+        return all(datetime.fromtimestamp(t).astimezone().utcoffset() == datetime.fromtimestamp(t, host).utcoffset()
+                   for t in stamps)
+    except Exception:  # noqa: BLE001 — bad/unknown zone, odd conf shape: "can't tell", never an error
+        return None
+
+
 def container_tz():
     """The clock this PROCESS is on. ADR-118: the Pi sat on Europe/London while the container ran on
     UTC, so Night & Quiet Hours fired hours off and nothing in the UI could show the disagreement.
     Surfacing both halves is what makes that visible — compare against conf.json's host_timezone."""
     try:
         return {"tzname": list(time.tzname), "offset_s": -time.timezone,
-                "now": datetime.now().strftime("%Y-%m-%dT%H:%M:%S")}
+                "now": datetime.now().strftime("%Y-%m-%dT%H:%M:%S"),
+                "matches_host": _clock_matches_host()}
     except (OSError, ValueError):
         return None
 

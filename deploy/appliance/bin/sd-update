@@ -281,9 +281,9 @@ case "$ACTION" in
     GIT_SAFE=(-c "safe.directory=$REPO_ROOT")
 
     # Decide the target. A release TAG (ADR-071) is the shipped-product path: the GUI update-check
-    # offers the latest GitHub Release and passes its tag here. No ref → track origin/main (dev boxes,
-    # and backward compatibility with the old two-button GUI). A ref is re-validated against the ACTUAL
-    # fetched tags before use — the endpoint's regex is the first gate, this is the authoritative one:
+    # offers the latest GitHub Release and passes its tag here. No ref → track origin/main (the app now
+    # sends a release tag unless a developer explicitly asks for main; kept for older callers). A ref
+    # is re-validated against the ACTUAL fetched tags before use — the endpoint's regex is the first gate, this is the authoritative one:
     # we only ever check out a ref that exists as a real tag, so a crafted request.json can't point us
     # at an arbitrary revision.
     ( cd "$REPO_ROOT" && run git "${GIT_SAFE[@]}" fetch --prune --tags origin ) || rc=$?

@@ -203,7 +203,7 @@ if it cannot be done here it cannot be done at all.
 | **Server Health / Active Displays** | Live host metrics and the screens this server is serving. |
 | **⚙ Device Settings** | Display name · orientation (with a self-reverting on-screen preview) · time zone · self-heal mode · "move this display to a new Wi-Fi network" (re-opens the setup wizard). |
 | **⚡ Actions** | Restart display · restart app · reboot · shut down · create a support bundle (a redacted tarball of logs and versions, downloadable). |
-| **⬆ Updates** | The Pieria app (release or `origin/main`, plus Update Scripts) and the Raspberry Pi OS packages (a nightly check, an on-demand full upgrade, and an opt-in weekly schedule). |
+| **⬆ Updates** | The Pieria app (a release tag — the newest, or a reinstall of the running one — plus Update Scripts) and the Raspberry Pi OS packages (a nightly check, an on-demand full upgrade, and an opt-in weekly schedule). |
 
 **Settings live in `pieria.conf` on the boot partition, and the app cannot read it** — that file is
 outside the container. So `sd-conf export` mirrors the non-secret keys to `data/appliance/conf.json`
@@ -238,8 +238,9 @@ place**: comments, ordering and every key it wasn't asked to change survive byte
 > with write access to the data dir) can trigger a root-level action — now including `poweroff` and
 > `reopen-setup`, which are the same risk class as the `reboot` that was already there. The nonce is
 > anti-stale-replay, not authentication. The bridge is enabled **only** when the all-in-one compose
-> sets `SD_APPLIANCE_MODE=all-in-one`, and `update-app` is pinned to a real fetched tag or
-> `origin/main` (no arbitrary ref/URL) — which **discards any local edits on the Pi**. The appliance
+> sets `SD_APPLIANCE_MODE=all-in-one`, and `update-app` is pinned to a real fetched tag
+> (no arbitrary ref/URL); `origin/main` only when asked explicitly (`ref: "main"`, from the admin page's
+> browser console: `applianceAction('update-app', {ref: 'main'})`) — which **discards any local edits on the Pi**. The appliance
 > is not an edit host, so that's intended; do bench work on a clone, not the deployed box.
 >
 > `HOSTNAME` is deliberately **not** writable through the bridge (ADR-083: renaming it trips a
