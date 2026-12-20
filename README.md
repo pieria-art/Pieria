@@ -76,7 +76,7 @@ Your library and database live in two named Docker volumes, so they survive rest
 ```bash
 docker compose pull && docker compose up -d
 ```
-(To stay on a specific version, change `:latest` in the compose file to e.g. `:1.1.5`.)
+(To stay on a specific version, change `:latest` in the compose file to e.g. `:1.2.0`.)
 
 **Or build it yourself from source** (to hack on it, or on a platform without a published image):
 
@@ -195,6 +195,9 @@ Thin clients that render the same curation brain on platforms people already run
   repository). Each display becomes a `media_player` (the stock media card shows the painting; playlists
   are its sources), plus quiet-mode controls and `pieria.show_artwork` / `pieria.set_quiet` services for
   automations. Local only, discovered over mDNS, using a token you create under **Settings → 🔌 API & Integrations**.
+- **[Home Assistant add-on](https://github.com/pieria-art/pieria-homeassistant-addon)** — runs Pieria itself on your
+  Home Assistant OS machine, for when you don't have a separate server or Pi. Add that repository's address to the
+  add-on store, then use the integration above for the controls. Included in Home Assistant's own backups.
 - **[Samsung Frame TV](integrations/frame-tv/) (beta — not yet tested on a real Frame)** — push curated art into a Frame's **Art Mode** over
   your LAN (no Samsung account, no Art Store subscription). Configure it in **Settings → 🖼️ Samsung Frame TV**
   (IP, playlist, interval) and the server keeps the Frame updated, reusing the same curation brain.
@@ -202,6 +205,9 @@ Thin clients that render the same curation brain on platforms people already run
 - **[MagicMirror²](integrations/MMM-Pieria/)** — the `MMM-Pieria` module turns a slot on a
   smart mirror into a rotating museum wall (current artwork + placard from your server). Front-end
   only, no extra setup; includes a `preview.html` to try it in any browser without MagicMirror.
+- **[AI assistants (MCP)](https://github.com/pieria-art/pieria-mcp)** — ask Claude or another MCP-capable assistant
+  what's on the wall, skip or pause it, switch playlist, or find a work and show it. Runs on your computer with
+  `uvx pieria-mcp` and talks to your own server using an API token.
 - **[Public API](docs/api.md)** — a small, stable, token-authenticated HTTP API (`/api/v1`) to read what
   your walls are showing and control them: next/previous, switch collection, search, night schedule.
   Make a token under **Settings → 🔌 API & Integrations**; the live reference is at `/api/v1/docs`. It is
