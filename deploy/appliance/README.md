@@ -243,6 +243,17 @@ place**: comments, ordering and every key it wasn't asked to change survive byte
 > browser console: `applianceAction('update-app', {ref: 'main'})`) — which **discards any local edits on the Pi**. The appliance
 > is not an edit host, so that's intended; do bench work on a clone, not the deployed box.
 >
+> **Image housekeeping.** `update-app` tags the running container's image `pieria-previous:latest` just before
+> building, so nothing can delete the last known-good image mid-update. Once the app is healthy again (new version,
+> or a successful rollback) the tag is removed, even one this run did not set, and dangling images plus build cache
+> older than 24 h are pruned (`image prune -f`, `builder prune -f --filter until=24h`: best-effort, time-bounded,
+> never `-a`/volumes, can never fail an update). A failed update rolls back to the saved image with
+> `up --no-build` (works offline); if that won't start, the DB snapshot is restored again before a rebuild. If the
+> rollback itself fails, the tag is kept and the saved image gets one last, unconfirmed start; the next update then
+> leaves the tag alone unless the app is answering. If free space under Docker's data dir is known to be under
+> ~4 GB, the same prune also runs before the build. `update-scripts` (which also rebuilds) prunes only once the app
+> answers.
+>
 > `HOSTNAME` is deliberately **not** writable through the bridge (ADR-083: renaming it trips a
 > Chromium `SingletonLock` bug that leaves the kiosk unable to start).
 

@@ -78,6 +78,12 @@ esac''')
         self._shim("curl", f'''mode="$(cat "{self.curl_mode}" 2>/dev/null || echo always_ok)"
 case "$mode" in
   always_fail) exit 1 ;;
+  fail3_then_ok)
+    count="$(cat "{self.curl_counter}" 2>/dev/null || echo 0)"
+    count=$((count + 1))
+    echo "$count" > "{self.curl_counter}"
+    [ "$count" -gt 3 ]
+    exit $? ;;
   fail_then_ok)
     count="$(cat "{self.curl_counter}" 2>/dev/null || echo 0)"
     count=$((count + 1))
@@ -86,9 +92,41 @@ case "$mode" in
     exit $? ;;
   *) exit 0 ;;
 esac''')
+        # `docker inspect` answers from inspect_old until the first `up`, then inspect_new (absent = no container).
+        self.inspect_old = tmp_path / "inspect_old"
+        self.inspect_new = tmp_path / "inspect_new"
+        self.info_root = tmp_path / "info_root"
+        self.up_db_log = tmp_path / "up_db.log"
+        self.tag_marker = tmp_path / "keep_tag_exists"   # models whether pieria-previous:latest exists
+        self.id_gone = tmp_path / "id_gone"              # the running container's image id no longer resolves
         self._shim("docker", f'''case "$*" in
+  "image inspect pieria-previous:latest")
+    [ -f "{self.tag_marker}" ]; exit $? ;;
+  "tag sha256:"*" pieria-previous:latest") [ -f "{self.id_gone}" ] && exit 1; touch "{self.tag_marker}"; exit 0 ;;
+  "tag sha256:"*) [ -f "{self.id_gone}" ] && exit 1; exit 0 ;;
+  "tag "*" pieria-previous:latest") touch "{self.tag_marker}"; exit 0 ;;
+  "rmi pieria-previous:latest") rm -f "{self.tag_marker}"; exit 0 ;;
+  "inspect "*)
+    if [ -f "{self.docker_up_marker}" ]; then f="{self.inspect_new}"; else f="{self.inspect_old}"; fi
+    [ -f "$f" ] && cat "$f" && exit 0
+    exit 1 ;;
+  "image prune"*|"builder prune"*)
+    [ "$(cat "{self.docker_mode}")" = "prune_fail" ] && exit 1
+    exit 0 ;;
+  "info "*)
+    [ -f "{self.info_root}" ] && cat "{self.info_root}"
+    exit 0 ;;
   *" up "*)
     mode="$(cat "{self.docker_mode}" 2>/dev/null || echo normal)"
+    # What the DB held when this `up` started (proves restore-before-start), and the flavour of up.
+    v="$(python3 -c "import sqlite3; print(sqlite3.connect('file:{self.db}?mode=ro', uri=True).execute('SELECT value FROM meta').fetchone()[0])" 2>/dev/null || echo none)"
+    case "$*" in *--no-build*) k=no-build ;; *--build*) k=build ;; *) k=plain ;; esac
+    echo "$k $v" >> "{self.up_db_log}"
+    [ "$mode" = "fail_build" ] && [ "$k" = "build" ] && exit 1
+    if [ "$mode" = "dirty_ups" ]; then
+      python3 -c "import sqlite3; c=sqlite3.connect('{self.db}'); c.execute(\\"UPDATE meta SET value='dirtied-by-up'\\"); c.commit(); c.close()"
+      exit 0
+    fi
     if [ "$mode" = "fail_first_up" ] && [ ! -f "{self.docker_fail_marker}" ]; then
       touch "{self.docker_fail_marker}" "{self.docker_up_marker}"
       exit 1
@@ -105,6 +143,21 @@ exit 0''')
         p = self.bindir / name
         p.write_text(f'#!/bin/sh\nprintf "%s\\n" "{name} $*" >> "$SD_CALLS"\n{body}\n')
         p.chmod(0o755)
+
+    def set_images(self, old, new=None):
+        """Old/new running image as `<id>|<name>`; new defaults to a different id."""
+        self.inspect_old.write_text(old)
+        self.inspect_new.write_text(new or "sha256:new|pieria-art-curator")
+
+    @property
+    def ups(self):
+        """(kind, DB value at start) for every `compose up`."""
+        f = self.up_db_log
+        return [tuple(l.split(" ", 1)) for l in f.read_text().splitlines()] if f.exists() else []
+
+    @property
+    def docker_calls(self):
+        return [l for l in self.called.splitlines() if l.startswith("docker ")]
 
     def set_curl_mode(self, mode):
         self.curl_mode.write_text(mode)
@@ -125,6 +178,7 @@ exit 0''')
              "DRY_RUN": "0",
              "WAIT_HEALTHY_ATTEMPTS": "1",
              "WAIT_HEALTHY_INTERVAL": "0",
+             "SD_AVAHI_BIN": "true",   # the real one waits up to 30 s for the app
              "HEARTBEAT_INTERVAL": "0.2"}
         e.update(env)
         return subprocess.run(["bash", str(_BIN / "sd-update"), str(self.root)],
@@ -392,3 +446,326 @@ def test_update_bridge_token_is_appended_to_env_exactly_once(h):
     h.run()
     lines = [l for l in h.env_text.splitlines() if l.startswith("SD_APPLIANCE_UPDATE_TOKEN=")]
     assert len(lines) == 1
+
+
+OLD_IMG = "sha256:old|pieria-art-curator"
+KEEP = "pieria-previous:latest"
+PRUNES = ["docker image prune -f", "docker builder prune -f --filter until=24h"]
+
+
+def _forbidden(h):
+    for l in h.called.splitlines():
+        assert "prune -a" not in l and "--all" not in l and "system prune" not in l and "volume" not in l, l
+
+
+def _prunes(h):
+    return [l for l in h.docker_calls if l.startswith(("docker image prune", "docker builder prune"))]
+
+
+def _first(d, pred):
+    return next(i for i, l in enumerate(d) if pred(l))
+
+
+def test_success_protects_then_untags_then_prunes(h):
+    h.set_images(OLD_IMG)
+    h.request("update-app")
+    r = h.run()
+    assert r.returncode == 0 and h.status["state"] == "done"
+    assert h.status["message"] == "update-app completed"
+    d = h.docker_calls
+    assert f"docker tag sha256:old {KEEP}" in d
+    assert d.index(f"docker tag sha256:old {KEEP}") < _first(d, lambda l: " up " in l)
+    assert d.index(f"docker rmi {KEEP}") < d.index(PRUNES[0])
+    assert d[-2:] == PRUNES
+    assert not any("pending" in l for l in d)
+    _forbidden(h)
+
+
+def test_identical_image_reinstall_still_untags_and_prunes(h):
+    h.set_images(OLD_IMG, OLD_IMG)
+    h.request("update-app")
+    assert h.run().returncode == 0
+    assert f"docker rmi {KEEP}" in h.docker_calls
+    assert _prunes(h) == PRUNES
+
+
+def test_prune_failure_still_reports_done(h):
+    h.set_images(OLD_IMG)
+    h.set_docker_mode("prune_fail")
+    h.request("update-app")
+    assert h.run().returncode == 0
+    assert h.status["state"] == "done" and h.status["message"] == "update-app completed"
+    assert PRUNES[1] in h.docker_calls
+
+
+def test_prune_timeout_still_reports_done(h):
+    h.set_images(OLD_IMG)
+    h._shim("timeout", "exit 124")
+    h.request("update-app")
+    assert h.run().returncode == 0
+    assert h.status["state"] == "done" and h.status["message"] == "update-app completed"
+    assert "timeout 120 docker image prune -f" in h.called
+
+
+def test_no_running_container_means_no_tag_and_update_still_works(h):
+    h.request("update-app")
+    assert h.run().returncode == 0
+    assert h.status["state"] == "done"
+    assert not any(l.startswith(("docker tag", "docker rmi")) for l in h.docker_calls)
+    assert _prunes(h) == PRUNES
+
+
+def test_rollback_uses_saved_image_without_building_and_restores_db_first(h):
+    h.set_images(OLD_IMG)
+    h.set_curl_mode("fail_then_ok")
+    h.request("update-app")
+    assert h.run().returncode == 0
+    assert "rolled back to the previous version" in h.status["message"]
+    d = h.docker_calls
+    assert "docker tag sha256:old pieria-art-curator" in d
+    # new version started on the pre-update DB; the saved image started on the RESTORED one, no build.
+    assert h.ups == [("build", "pre-update"), ("no-build", "pre-update")]
+    assert d.index(f"docker rmi {KEEP}") > _first(d, lambda l: "--no-build" in l)
+    assert _prunes(h) == []
+    assert h.db_version == "pre-update"
+    assert not h.snapshot_exists
+    _forbidden(h)
+
+
+def test_rollback_without_building_when_the_running_image_id_is_gone(h):
+    # Seen on a real Pi after Update Scripts: a no-change rebuild moved the name to a new id, the
+    # container kept running, and docker no longer knew the container's own image id.
+    h.set_images(OLD_IMG)
+    h.id_gone.touch()
+    h.set_curl_mode("fail_then_ok")
+    h.request("update-app")
+    assert h.run().returncode == 0
+    assert "rolled back to the previous version" in h.status["message"]
+    d = h.docker_calls
+    up = _first(d, lambda l: " up " in l)
+    assert d.index(f"docker tag pieria-art-curator {KEEP}") < up    # saved by name, before the build moves it
+    assert f"docker tag {KEEP} pieria-art-curator" in d
+    assert h.ups == [("build", "pre-update"), ("no-build", "pre-update")]
+    assert f"docker rmi {KEEP}" in d
+    _forbidden(h)
+
+
+def test_rollback_falls_back_to_build_when_no_saved_image(h):
+    h.set_curl_mode("fail_then_ok")
+    h.request("update-app")
+    assert h.run().returncode == 0
+    assert [k for k, _ in h.ups] == ["build", "build"]
+    assert h.ups[1][1] == "pre-update"
+
+
+def _unhealthy_saved_image(h, db_existed=True):
+    """new version unhealthy, saved image unhealthy (and dirties the DB), the rebuild answers."""
+    h.set_images(OLD_IMG)
+    h.set_docker_mode("dirty_ups")
+    h._shim("curl", f'''c="$(cat "{h.curl_counter}" 2>/dev/null || echo 0)"; c=$((c + 1)); echo $c > "{h.curl_counter}"
+[ "$c" -gt 2 ]''')
+    h.request("update-app")
+
+
+def test_rollback_fallback_stops_and_restores_the_db_again_before_rebuilding(h):
+    _unhealthy_saved_image(h)
+    assert h.run().returncode == 0
+    assert "rolled back to the previous version" in h.status["message"]
+    # every start of a previous version saw the restored DB, even though the saved image dirtied it.
+    assert h.ups == [("build", "pre-update"), ("no-build", "pre-update"), ("build", "pre-update")]
+    d = h.docker_calls
+    stops = [i for i, l in enumerate(d) if l.rstrip().endswith(" stop")]
+    ups = [i for i, l in enumerate(d) if " up " in l]
+    assert len(stops) == 2 and ups[1] < stops[1] < ups[2]
+    assert d[ups[2]].endswith("up -d --build --force-recreate")   # never just restart the sick container
+    assert f"docker rmi {KEEP}" in d
+    assert h.db_version == "dirtied-by-up"  # last (rebuilt) start dirtied it; the point is the start state
+    assert not h.snapshot_exists
+
+
+def test_rollback_fallback_without_a_prior_db_clears_the_new_one_again(h):
+    h.db.unlink()
+    _unhealthy_saved_image(h)
+    assert h.run().returncode == 0
+    assert "rolled back to the previous version" in h.status["message"]
+    assert h.ups == [("build", "none"), ("no-build", "none"), ("build", "none")]   # never saw a stale DB
+
+
+def _last_ditch(h):
+    """A failed rollback ends with one more start of the proven image, tag kept, never dark."""
+    d = h.docker_calls
+    assert d[-2].startswith("docker tag sha256:old pieria-art-curator")
+    assert d[-1].startswith("docker compose") and d[-1].endswith("up -d --no-build")
+    assert h.tag_marker.exists() and f"docker rmi {KEEP}" not in d
+    assert _prunes(h) == []
+    assert h.status["state"] == "error" and "started again but has not been confirmed" in h.status["message"]
+    assert "systemctl restart getty@tty1" in h.called     # the TV page must not stay frozen
+
+
+def test_second_restore_fails_last_ditch_starts_the_old_image(h):
+    _unhealthy_saved_image(h)
+    # the snapshot vanishes while the saved image is being tried -> second restore fails
+    h._shim("curl", f'''c="$(cat "{h.curl_counter}" 2>/dev/null || echo 0)"; c=$((c + 1)); echo $c > "{h.curl_counter}"
+[ "$c" -eq 2 ] && rm -f "{h.dir}/pre-update.db"
+[ "$c" -gt 2 ]''')
+    assert h.run().returncode == 0
+    assert [k for k, _ in h.ups] == ["build", "no-build", "no-build"]  # never rebuilt onto a dirty DB
+    _last_ditch(h)
+
+
+def test_first_restore_fails_last_ditch_starts_the_old_image(h):
+    h.set_images(OLD_IMG)
+    h._shim("curl", f'''rm -f "{h.dir}/pre-update.db"\nexit 1''')
+    h.request("update-app")
+    assert h.run().returncode == 0
+    assert [k for k, _ in h.ups] == ["build", "no-build"]
+    _last_ditch(h)
+
+
+def test_rebuild_fails_last_ditch_starts_the_old_image(h):
+    h.set_images(OLD_IMG)
+    h.set_docker_mode("fail_build")
+    h.set_curl_mode("always_fail")
+    h.request("update-app")
+    assert h.run().returncode == 0
+    assert [k for k, _ in h.ups] == ["build", "no-build", "build", "no-build"]
+    _last_ditch(h)
+
+
+def test_image_is_saved_before_the_checkout_moves(h):
+    h.set_images(OLD_IMG)
+    h.request("update-app")
+    assert h.run().returncode == 0
+    c = h.called.splitlines()
+    assert c.index(f"docker tag sha256:old {KEEP}") < _first(c, lambda l: l.startswith("git ") and "reset --hard" in l)
+
+
+def test_last_ditch_needs_a_saved_image(h):
+    h.set_docker_mode("fail_build")
+    h.request("update-app")
+    assert h.run().returncode == 0
+    assert h.status["state"] == "error"
+    assert not any(l.startswith("docker tag") for l in h.docker_calls)
+
+
+def _failed_rollback_then_second_update(h, curl_second, low_disk):
+    h.set_images(OLD_IMG)
+    h.set_curl_mode("always_fail")
+    h.request("update-app")
+    h.run()
+    assert h.tag_marker.exists()
+    h.calls.unlink()
+    h.docker_up_marker.unlink()
+    h.curl_counter.unlink(missing_ok=True)
+    h.set_images("sha256:broken|pieria-art-curator")      # the container now runs the broken image
+    h.set_curl_mode(curl_second)
+    h.request("update-app")
+    h.info_root.write_text(str(h.tmp))
+    return h.run(SD_LOW_SPACE_KB="999999999999" if low_disk else "1")
+
+
+def test_leftover_tag_and_dead_app_the_proven_image_tag_never_moves(h):
+    r = _failed_rollback_then_second_update(h, "fail3_then_ok", low_disk=True)
+    assert r.returncode == 0 and h.status["state"] == "done"
+    d = h.docker_calls
+    assert not any(l.startswith("docker tag") and l.endswith(KEEP) for l in d)
+    assert d.index(PRUNES[0]) < _first(d, lambda l: " up " in l)     # protected, so the early prune is allowed
+    assert not h.tag_marker.exists()                                  # healthy again: tag released
+
+
+def test_leftover_tag_with_a_live_app_is_repointed_at_the_running_image(h):
+    r = _failed_rollback_then_second_update(h, "always_ok", low_disk=False)
+    assert r.returncode == 0
+    assert f"docker tag sha256:broken {KEEP}" in h.docker_calls
+
+
+def test_leftover_tag_and_one_missed_probe_still_counts_as_alive(h):
+    r = _failed_rollback_then_second_update(h, "fail_then_ok", low_disk=False)
+    assert r.returncode == 0
+    assert f"docker tag sha256:broken {KEEP}" in h.docker_calls
+
+
+def test_leftover_tag_without_a_container_is_removed_after_a_good_update(h):
+    h.tag_marker.touch()
+    h.request("update-app")
+    assert h.run().returncode == 0 and h.status["state"] == "done"
+    assert f"docker rmi {KEEP}" in h.docker_calls
+    assert not h.tag_marker.exists()
+
+
+def test_failed_rollback_keeps_the_protecting_tag_and_never_prunes(h):
+    h.set_images(OLD_IMG)
+    h.set_curl_mode("always_fail")
+    h.request("update-app")
+    assert h.run().returncode == 0
+    assert h.status["state"] == "error"
+    d = h.docker_calls
+    assert f"docker tag sha256:old {KEEP}" in d
+    assert f"docker rmi {KEEP}" not in d
+    _last_ditch(h)
+    _forbidden(h)
+
+
+def test_low_disk_prunes_before_the_build_when_tag_was_set(h):
+    h.set_images(OLD_IMG)
+    h.info_root.write_text(str(h.tmp))
+    h.request("update-app")
+    assert h.run(SD_LOW_SPACE_KB="999999999999").returncode == 0
+    d = h.docker_calls
+    up = _first(d, lambda l: " up " in l)
+    assert d.index(PRUNES[0]) < up and d.index(PRUNES[1]) < up
+    assert d.index(f"docker tag sha256:old {KEEP}") < d.index(PRUNES[0])
+    assert _prunes(h) == PRUNES * 2   # once before the build, once after
+    _forbidden(h)
+
+
+def test_plenty_of_disk_or_unreadable_disk_skips_the_early_prune(h):
+    h.set_images(OLD_IMG)
+    h.info_root.write_text(str(h.tmp))
+    h.request("update-app")
+    assert h.run(SD_LOW_SPACE_KB="1").returncode == 0     # plenty free
+    assert _prunes(h) == PRUNES
+    h.calls.unlink()
+    h.info_root.unlink()                                    # free space unreadable
+    h.request("update-app")
+    assert h.run(SD_LOW_SPACE_KB="999999999999").returncode == 0
+    assert _prunes(h) == PRUNES
+
+
+def test_low_disk_without_a_protecting_tag_skips_the_early_prune(h):
+    h.info_root.write_text(str(h.tmp))          # no running container -> no tag
+    h.request("update-app")
+    assert h.run(SD_LOW_SPACE_KB="999999999999").returncode == 0
+    assert _prunes(h) == PRUNES
+
+
+def _install(h, body="exit 0"):
+    inst = h.root / "deploy" / "appliance"
+    inst.mkdir(parents=True)
+    (inst / "install.sh").write_text(f"#!/bin/sh\n{body}\n")
+    (inst / "install.sh").chmod(0o755)
+
+
+def test_update_scripts_prunes_after_a_healthy_install_but_does_not_tag(h):
+    _install(h)
+    h.request("update-scripts")
+    assert h.run().returncode == 0
+    assert h.status["state"] == "done"
+    assert h.docker_calls == PRUNES
+
+
+def test_update_scripts_unhealthy_app_is_not_pruned_and_result_unchanged(h):
+    _install(h)
+    h.set_curl_mode("always_fail")
+    h.request("update-scripts")
+    assert h.run().returncode == 0
+    assert h.status["state"] == "done" and h.status["message"] == "update-scripts completed"
+    assert _prunes(h) == []
+
+
+def test_update_scripts_failure_does_not_prune(h):
+    _install(h, "exit 3")
+    h.request("update-scripts")
+    h.run()
+    assert h.status["state"] == "error"
+    assert _prunes(h) == []
