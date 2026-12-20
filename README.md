@@ -277,6 +277,10 @@ This runs [Caddy](https://caddyserver.com/) in front of the app ([`deploy/tls/Ca
   iOS/Android profile). After that, `https://pieria.local` shows a clean lock. Per-device, but
   one-time. (Tools like [mkcert](https://github.com/FiloSottile/mkcert) automate the same idea.)
 
+> **Plain http under a real domain:** set `SD_ALLOWED_HOSTS=art.example.com` in `.env` (comma separated,
+> or `.example.com` for any subdomain) — needed only if you open Pieria over plain http under a real
+> domain name; IP addresses, `pieria.local` and single-word names already work, and so does https in current browsers.
+
 > **Reminder:** don't point a TV/kiosk at the internal-CA HTTPS URL — it can't accept the cert. Keep
 > displays on `http://` and reserve HTTPS for the admin/remote you open yourself.
 

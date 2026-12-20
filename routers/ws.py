@@ -27,7 +27,7 @@ from core.playback import (
     queue_remote_command,
     take_deliverable_commands,
 )
-from core.security import _origin_allowed
+from core.security import _origin_allowed, host_refusal
 from database import SessionLocal, get_db
 from models import ActiveDisplayModel
 
@@ -101,7 +101,9 @@ async def websocket_endpoint(websocket: WebSocket, display_id: str):
     # (CSWSH) to observe/redirect a display. Reject a cross-origin handshake; a browser always sends
     # Origin, while native kiosk/CDP clients send none (allowed — the accepted LAN-presence model).
     origin = websocket.headers.get("origin", "")
-    if origin and not _origin_allowed(origin, websocket.headers.get("host", "")):
+    # wss carries no Sec-Fetch-Site and mixed content blocks ws:// from https, so https Origin suffices here.
+    if origin and not _origin_allowed(origin, websocket.headers.get("host", ""), https_alone_suffices=True):
+        host_refusal(origin, websocket.headers.get("host", ""), https_alone_suffices=True)  # logs the untrusted-name case
         await websocket.close(code=1008)
         return
     # H5r: display_id was still unvalidated here (H5 fixed the broadcast, not the path param) — same

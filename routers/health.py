@@ -22,7 +22,7 @@ import config
 import host_health
 from core import appliance_settings
 from core.playback import _now_playing_artwork
-from core.security import _origin_allowed
+from core.security import _origin_allowed, host_refusal
 from core.update_check import TAG_RE, default_release_ref
 from database import get_db
 from models import ActiveDisplayModel, DisplayPlaybackSessionModel, RemoteCommandModel
@@ -215,11 +215,13 @@ def require_trusted_request(request: Request, x_appliance_token: Optional[str],
     configured, a no-Origin caller (curl from any LAN device) must be refused outright, not waved
     through. Raises HTTPException(403) on refusal; returns None on success."""
     global _appliance_token_warned
-    origin_ok = _origin_allowed(request.headers.get("origin", ""), request.headers.get("host", ""))
+    sfs = request.headers.get("sec-fetch-site", "")
+    origin_ok = _origin_allowed(request.headers.get("origin", ""), request.headers.get("host", ""), sfs)
     token_ok = bool(config.APPLIANCE_UPDATE_TOKEN) and bool(x_appliance_token) and secrets.compare_digest(
         x_appliance_token, config.APPLIANCE_UPDATE_TOKEN)
     if not (token_ok or origin_ok):
-        raise HTTPException(status_code=403, detail=detail)
+        hint = host_refusal(request.headers.get("origin", ""), request.headers.get("host", ""), sfs)
+        raise HTTPException(status_code=403, detail=f"{detail}. {hint}" if hint else detail)
     if not config.APPLIANCE_UPDATE_TOKEN and not _appliance_token_warned:
         logger.warning("SD_APPLIANCE_UPDATE_TOKEN is unset — this endpoint accepts same-origin "
                        "browser requests only; non-browser callers are refused.")
