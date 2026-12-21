@@ -40,6 +40,7 @@ from core.settings_util import (
 )
 from database import SessionLocal, get_db
 from epaper import (
+    DEVICE_PRESETS,
     PALETTES,
     VALID_FORMATS,
     media_type_for,
@@ -226,14 +227,23 @@ def _select_for_pull(display_id: str, playlist: Optional[str], shuffle: Optional
         return (info, path, aspect_crops, focal_x, focal_y, credit, license_name, cc_source)
 
 
+@router.get("/api/settings/eink-devices")
+def list_eink_devices():
+    """Read-only device presets for the admin TRMNL card — epaper.DEVICE_PRESETS is the one source."""
+    return [{"id": k, **v} for k, v in DEVICE_PRESETS.items()]
+
+
 @router.get("/display/{display_id}/current.{ext}")
 async def get_display_image(
     display_id: str,
     ext: str,
     playlist: Optional[str] = Query(None),
-    w: int = Query(1600, ge=16, le=4096),
-    h: int = Query(1200, ge=16, le=4096),
-    palette: str = Query("spectra6"),
+    w: Optional[int] = Query(None, ge=16, le=4096),
+    h: Optional[int] = Query(None, ge=16, le=4096),
+    palette: Optional[str] = Query(None),
+    device: Optional[str] = Query(None, description="Device preset (epaper.DEVICE_PRESETS), e.g. "
+                                  "trmnl-og. Fills w/h/palette and the firmware's byte cap; explicit "
+                                  "w/h/palette win over it."),
     fit: str = Query("cover"),
     shuffle: Optional[bool] = Query(None),
     interval: Optional[int] = Query(
@@ -249,7 +259,9 @@ async def get_display_image(
 
     Reuses /next-image's selection (advancing the same bag-shuffle), then renders
     the chosen artwork cropped to w x h and Floyd–Steinberg-dithered to the device
-    palette. Returns the bytes plus an `X-Refresh-After` header (the playlist's
+    palette. `device=` (e.g. `trmnl-og`, `trmnl-og-2bit`, `trmnl-x`) is a preset that fills w/h/palette
+    and caps the response size to the firmware's limit (falling back to fewer greys if needed); explicit
+    w/h/palette override it. Defaults without either: 1600x1200 spectra6. Returns the bytes plus an `X-Refresh-After` header (the playlist's
     display_time) so the frame knows how long to deep-sleep. No WebSocket, no JS.
 
     ADR-142 (no burned-in credit on the panel): when the selected work carries attribution, the
@@ -268,6 +280,15 @@ async def get_display_image(
     ext = ext.lower()
     if ext not in VALID_FORMATS:
         raise HTTPException(404, detail="Use .png or .bmp")
+    preset = {}
+    if device is not None:
+        preset = DEVICE_PRESETS.get(device)
+        if preset is None:
+            raise HTTPException(400, detail=f"Unknown device. Options: {', '.join(DEVICE_PRESETS)}")
+    w = w if w is not None else preset.get("w", 1600)
+    h = h if h is not None else preset.get("h", 1200)
+    palette = palette if palette is not None else preset.get("palette", "spectra6")
+    max_bytes = preset.get("max_bytes")
     if palette not in PALETTES:
         raise HTTPException(400, detail=f"Unknown palette. Options: {', '.join(PALETTES)}")
 
@@ -283,7 +304,7 @@ async def get_display_image(
         crop_box = pick_crop_for_aspect(aspect_crops, w, h)
         data = await run_image_work(render_for_epaper, path, w, h, palette=palette, fit=fit,
                                      focal=(focal_x, focal_y), fmt=ext,
-                                     crop_box=crop_box)
+                                     crop_box=crop_box, max_bytes=max_bytes)
     except Exception as e:
         logger.error(f"[epaper] render failed for {path.name}: {e}", exc_info=True)
         raise HTTPException(500, detail="Render failed")

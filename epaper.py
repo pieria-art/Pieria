@@ -10,6 +10,7 @@ No dithering existed in the app before this; see ROADMAP.md (Track B).
 """
 
 import io
+import logging
 import math
 from functools import lru_cache
 from pathlib import Path
@@ -30,6 +31,8 @@ PALETTES = {
         (0, 0, 0), (255, 255, 255), (191, 0, 0), (255, 243, 56),
         (0, 0, 178), (0, 156, 72), (228, 120, 0),
     ],
+    # 1-bit black/white (TRMNL OG, small mono panels).
+    "bw": [(0, 0, 0), (255, 255, 255)],
     # 2-bit greyscale (4 levels) — common small mono panels.
     "gray4": [(0, 0, 0), (85, 85, 85), (170, 170, 170), (255, 255, 255)],
     # 4-bit greyscale (16 levels).
@@ -38,6 +41,24 @@ PALETTES = {
 
 # Colour palettes get a saturation pre-boost; greyscale ones don't.
 _COLOR_PALETTES = {"spectra6", "acep7"}
+
+# Greyscale palettes encode as true greyscale PNG (colour type 0) at this bit depth, and step down
+# to the next entry when a device's byte cap is exceeded (gray16 -> gray4 -> bw).
+_GRAY_BITS = {"bw": 1, "gray4": 2, "gray16": 4}
+_GRAY_STEP_DOWN = {"gray16": "gray4", "gray4": "bw"}
+
+# One-parameter device presets for the pull endpoint (`?device=`). `max_bytes` is the firmware's hard
+# cap on the image response. TRMNL: OG 90,000 B, X 750,000 B.
+DEVICE_PRESETS = {
+    "trmnl-og": {"w": 800, "h": 480, "palette": "bw", "max_bytes": 90000,
+                 "label": "TRMNL OG (1-bit)"},
+    "trmnl-og-2bit": {"w": 800, "h": 480, "palette": "gray4", "max_bytes": 90000,
+                      "label": "TRMNL OG (4 greys, firmware 1.6+)"},
+    "trmnl-x": {"w": 1872, "h": 1404, "palette": "gray16", "max_bytes": 750000,
+                "label": "TRMNL X (16 greys)"},
+}
+
+logger = logging.getLogger("artwork-display-api")
 
 # --- E Ink Spectra 6 (EL133UF1) per-panel calibration (bench-tuned 2026-07-19) ------------------------
 # The nominal spectra6 anchors above are near-pure and MORE saturated than the panel can physically
@@ -458,8 +479,13 @@ def render_for_epaper(
     fmt: str = "png",
     enhance: bool = True,
     crop_box: tuple | None = None,
+    max_bytes: int | None = None,
 ) -> bytes:
     """Render a source image to a palette-dithered bitmap sized exactly w x h.
+
+    `max_bytes` (device firmware cap): if the encoded result is bigger, re-encode at compress_level=9,
+    then (greyscale palettes only) re-quantize with the next smaller palette (gray16 -> gray4 -> bw);
+    if nothing fits the smallest attempt is returned and a warning logged.
 
     Cached on its arguments like get_optimized_image(); images in _Library are
     content-stable so path is a sufficient key. NOTE: because of that cache every argument must be
@@ -500,16 +526,46 @@ def render_for_epaper(
             palette=_palette_image(palette), dither=Image.Dither.FLOYDSTEINBERG
         )
 
-    buf = io.BytesIO()
     pil_format, _media = VALID_FORMATS[fmt]
+    data = _encode(quantized, palette, pil_format)
+    if max_bytes is None or len(data) <= max_bytes:
+        return data
+
+    # Over the device cap. (a) same pixels, max zlib effort.
+    data = _encode(quantized, palette, pil_format, compress_level=9)
+    # (b) greyscale only: fewer greys. Re-quantize from the tone-adjusted source, not the dithered image.
+    while len(data) > max_bytes and palette in _GRAY_STEP_DOWN:
+        palette = _GRAY_STEP_DOWN[palette]
+        quantized = fitted.quantize(
+            palette=_palette_image(palette), dither=Image.Dither.FLOYDSTEINBERG
+        )
+        data = _encode(quantized, palette, pil_format, compress_level=9)
+    if len(data) > max_bytes:
+        logger.warning(f"[epaper] {image_path.name}: {len(data)} B still over max_bytes={max_bytes} "
+                       f"at palette '{palette}'; returning it anyway")
+    return data
+
+
+def _encode(quantized: Image.Image, palette: str, pil_format: str, compress_level: int | None = None) -> bytes:
+    """Encode a quantized 'P' image. Greyscale palettes -> true greyscale (PNG colour type 0 at
+    1/2/4 bits; `bw` BMP is 1-bit); colour palettes keep the palette-PNG / 24-bit RGB BMP paths."""
+    buf = io.BytesIO()
+    bits = _GRAY_BITS.get(palette)
     if pil_format == "BMP":
-        # 24-bit RGB BMP is the broadest common denominator for firmware
-        # that reads pixels and maps to its own palette. Packed/raw 1-bit
-        # device buffers are deferred (v2).
-        quantized.convert("RGB").save(buf, format="BMP")
+        if palette == "bw":
+            quantized.convert("L").convert("1", dither=Image.Dither.NONE).save(buf, format="BMP")
+        else:
+            # 24-bit RGB BMP is the broadest common denominator for firmware
+            # that reads pixels and maps to its own palette. Packed/raw 1-bit
+            # device buffers are deferred (v2).
+            quantized.convert("RGB").save(buf, format="BMP")
     else:
         # No optimize=True: it is ~1.7 s of a 2.1 s render for ~6% fewer bytes, identical pixels.
-        quantized.save(buf, format="PNG")
+        kw = {} if compress_level is None else {"compress_level": compress_level}
+        if bits:
+            quantized.convert("L").save(buf, format="PNG", bits=bits, **kw)
+        else:
+            quantized.save(buf, format="PNG", **kw)
     return buf.getvalue()
 
 
