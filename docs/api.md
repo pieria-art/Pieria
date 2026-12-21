@@ -1,7 +1,8 @@
 # Control your Pieria
 
 Pieria has a small, documented, token-authenticated HTTP API. It is what the Home Assistant
-integration is built on, and it is yours to use: read what every display is showing, skip to the next
+integration and the [MCP server](https://github.com/pieria-art/pieria-mcp) for AI assistants are built
+on, and it is yours to use: read what every display is showing, skip to the next
 painting, switch collection, search the library, change the night schedule.
 
 - **Base URL:** `http://pieria.local:8000/api/v1` (or `http://<your-server>:8000/api/v1`)
