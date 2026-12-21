@@ -195,7 +195,7 @@ function switchView(view) {
     if (view === 'museum') enterMuseum();
     if (view === 'devices') enterDevices();
     if (view === 'publisher') enterPublisher();
-    if (view === 'settings') { refreshRestoreStatus(); refreshCredits(); refreshApiTokens(); }
+    if (view === 'settings') { refreshRestoreStatus(); refreshCredits(); refreshApiTokens(); initTrmnlCard(); }
 }
 
 // Mobile-only: toggle the slide-in sidebar drawer (no-op visual on desktop).
@@ -296,6 +296,62 @@ function copyServerAddress() {
     if (c) { c.style.display = 'inline'; setTimeout(() => { c.style.display = 'none'; }, 1500); }
 }
 window.copyServerAddress = copyServerAddress;
+
+// --- TRMNL card (Alias plugin) -----------------------------------------------
+// Presets come from GET /api/settings/eink-devices (epaper.DEVICE_PRESETS is the single source).
+// The Preview image is the only thing that fetches the pull URL, with a cache-buster that is NOT in the
+// copied URL; each fetch advances that display's rotation.
+let _trmnlWired = false;
+function _trmnlUrl() {
+    const addr = document.getElementById('trmnl-address').value.trim().replace(/\/+$/, '');
+    const id = document.getElementById('trmnl-display-id').value.trim() || 'trmnl';
+    const model = document.getElementById('trmnl-model').value;
+    const pl = document.getElementById('trmnl-playlist').value;
+    let url = `${addr}/display/${encodeURIComponent(id)}/current.png?device=${encodeURIComponent(model)}`;
+    if (pl) url += `&playlist=${encodeURIComponent(pl)}`;
+    return url;
+}
+function updateTrmnlCard() {
+    const addr = document.getElementById('trmnl-address').value.trim();
+    let host = '';
+    try { host = new URL(addr).hostname; } catch (e) { host = ''; }
+    const isIPv4 = /^(\d{1,3}\.){3}\d{1,3}$/.test(host);
+    document.getElementById('trmnl-address-note').style.display = isIPv4 ? 'none' : 'block';
+    document.getElementById('trmnl-url').textContent = _trmnlUrl();
+}
+async function initTrmnlCard() {
+    const modelSel = document.getElementById('trmnl-model');
+    if (!modelSel) return;
+    if (!_trmnlWired) {
+        _trmnlWired = true;
+        document.getElementById('trmnl-address').value = window.location.origin;
+        ['trmnl-model', 'trmnl-playlist'].forEach(i => document.getElementById(i).addEventListener('change', updateTrmnlCard));
+        ['trmnl-display-id', 'trmnl-address'].forEach(i => document.getElementById(i).addEventListener('input', updateTrmnlCard));
+        document.getElementById('trmnl-copy').addEventListener('click', () => {
+            if (navigator.clipboard) navigator.clipboard.writeText(_trmnlUrl());
+            const c = document.getElementById('trmnl-copied');
+            c.style.display = 'inline'; setTimeout(() => { c.style.display = 'none'; }, 1500);
+        });
+        document.getElementById('trmnl-preview-btn').addEventListener('click', () => {
+            const img = document.getElementById('trmnl-preview');
+            img.src = `${_trmnlUrl()}&_=${Date.now()}`;
+            img.style.display = 'block';
+        });
+    }
+    try {
+        const [dev, pls] = await Promise.all([
+            fetch(`${API_BASE}/api/settings/eink-devices`).then(r => r.json()),
+            fetch(`${API_BASE}/playlists`).then(r => r.json()),
+        ]);
+        const prevModel = modelSel.value, plSel = document.getElementById('trmnl-playlist'), prevPl = plSel.value;
+        modelSel.innerHTML = dev.map(d => `<option value="${_esc(d.id)}">${_esc(d.label)}</option>`).join('');
+        plSel.innerHTML = '<option value="">(default collection)</option>' +
+            pls.map(p => `<option value="${_esc(p.name)}">${_esc(p.name)}</option>`).join('');
+        if (prevModel) modelSel.value = prevModel;
+        if (prevPl) plSel.value = prevPl;
+    } catch (e) { /* leave the selects empty; the URL still renders */ }
+    updateTrmnlCard();
+}
 
 // --- API & Integrations (public API v1 tokens, ADR-147) ----------------------
 // GET/POST /api/settings/api-tokens, DELETE /api/settings/api-tokens/{id}. The plaintext token is in
