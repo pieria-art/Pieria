@@ -12,7 +12,7 @@ websockets==17.4
 pydantic==2.14.4
 # The only range pin in this file; bounded to fastapi's own floor (>=0.0.18) plus an explicit ceiling
 # so an appliance that rebuilds itself unattended can't drift onto an untested next-major release.
-python-multipart>=0.0.34,<0.1
+python-multipart>=0.0.36,<0.1
 python-dotenv==1.2.4
 sqlalchemy==2.1.10
 # Pillow 13 fixes ~35 CVEs incl. a heap write in the bundled libopenjp2 reachable via Image.open()+load();
