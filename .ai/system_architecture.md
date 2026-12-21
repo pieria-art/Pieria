@@ -249,7 +249,7 @@ Pieria/
 │   ├── catalog/            # bundled split manifest (index.json + per-collection)
 │   ├── vendor/             # Cropper / Sortable / QRCode (vendored, offline)
 │   └── assets/keepawake.mp4 # local sleep-defeater
-├── integrations/          # MMM-Pieria (MagicMirror²) · frame-tv (push_once CLI)
+├── integrations/          # frame-tv (push_once CLI) · trmnl (docs) · MMM-Pieria (pointer; module is pieria-art/MMM-Pieria)
 │
 ├── Artwork/_Library/      # canonical image store      ·  data/artwork.db  (volume-mapped)
 │   └── Artwork/_derivatives/  # resolution-capped Canvas display cache (regenerable; internal _-dir)
