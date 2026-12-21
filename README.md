@@ -208,9 +208,9 @@ Thin clients that render the same curation brain on platforms people already run
 - **[TRMNL](integrations/trmnl/)** — show your collection on a TRMNL e-ink display through its built-in Alias
   plugin. Set it up from **Settings → 📟 TRMNL**: pick your model and collection, copy the URL, paste it into
   TRMNL. No software on the device; the server sizes and dithers the image for it.
-- **[MagicMirror²](integrations/MMM-Pieria/)** — the `MMM-Pieria` module turns a slot on a
-  smart mirror into a rotating museum wall (current artwork + placard from your server). Front-end
-  only, no extra setup; includes a `preview.html` to try it in any browser without MagicMirror.
+- **[MagicMirror²](https://github.com/pieria-art/MMM-Pieria)** — the `MMM-Pieria` module turns a smart
+  mirror into a rotating museum wall (current artwork + placard from your server). Clone it into
+  MagicMirror²'s `modules` folder and point it at your server; no API key or `npm install`.
 - **[AI assistants (MCP)](https://github.com/pieria-art/pieria-mcp)** — ask Claude or another MCP-capable assistant
   what's on the wall, skip or pause it, switch playlist, or find a work and show it. Runs on your computer with
   `uvx pieria-mcp` and talks to your own server using an API token.
