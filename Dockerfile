@@ -17,7 +17,7 @@ WORKDIR /app
 # PIERIA_RELEASE: the appliance updater rebuilds with Docker's cache, which would reuse this layer and
 # skip Debian fixes. Bumping the default each release (a test pins it to config.APP_VERSION) changes the
 # RUN text and so misses the cache.
-ARG PIERIA_RELEASE=1.2.0
+ARG PIERIA_RELEASE=1.2.1
 RUN echo "apt layer for Pieria ${PIERIA_RELEASE}" \
     && apt-get update && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends \
