@@ -798,6 +798,57 @@
                     </div>
                     <div id="api-token-list" style="display:flex; flex-direction:column; gap:8px;"><span style="font-size:0.8rem; color:#94a3b8;">Loading…</span></div>
                 </div>
+                <!-- TRMNL — Alias plugin setup (pull endpoint ?device= preset) -->
+                <div id="trmnl-card" style="background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 12px; padding: 25px;">
+                    <h3 style="margin-top: 0; font-size: 0.9rem; color: var(--text-color);">📟 TRMNL</h3>
+                    <p style="font-size: 0.8rem; color: #94a3b8; margin-bottom: 14px;">
+                        Show your collection on a <strong>TRMNL</strong> e-ink display using its built-in <strong>Alias</strong> plugin.
+                        Pick your model and collection, then paste the URL below into TRMNL.
+                    </p>
+                    <div style="display:grid; gap:12px;">
+                        <div>
+                            <label for="trmnl-model" style="display:block; margin-bottom:6px; font-size:0.8rem; color:#94a3b8;">Model</label>
+                            <select id="trmnl-model" style="width:100%; box-sizing:border-box; background:#0f172a; border:1px solid var(--border-color); color:white; padding:10px 12px; border-radius:6px; font-size:0.85rem;"></select>
+                        </div>
+                        <div>
+                            <label for="trmnl-playlist" style="display:block; margin-bottom:6px; font-size:0.8rem; color:#94a3b8;">Collection</label>
+                            <select id="trmnl-playlist" style="width:100%; box-sizing:border-box; background:#0f172a; border:1px solid var(--border-color); color:white; padding:10px 12px; border-radius:6px; font-size:0.85rem;"></select>
+                        </div>
+                        <div>
+                            <label for="trmnl-display-id" style="display:block; margin-bottom:6px; font-size:0.8rem; color:#94a3b8;">Display ID</label>
+                            <input id="trmnl-display-id" type="text" maxlength="64" value="trmnl" style="width:100%; box-sizing:border-box;">
+                            <p id="trmnl-id-note" style="display:none; font-size:0.78rem; color:#fbbf24; margin:8px 0 0;"></p>
+                        </div>
+                        <div>
+                            <label for="trmnl-address" style="display:block; margin-bottom:6px; font-size:0.8rem; color:#94a3b8;">Server address</label>
+                            <input id="trmnl-address" type="text" style="width:100%; box-sizing:border-box;">
+                            <p id="trmnl-address-note" style="display:none; font-size:0.78rem; color:#fbbf24; margin:8px 0 0;">
+                                The TRMNL has to reach this address over your Wi-Fi. It can't use <code>localhost</code> or <code>.local</code> names,
+                                so the safest choice is this server's <strong>IP address</strong>, e.g. <code>http://192.168.1.50:8000</code>.
+                                Find it on your router, or run <code>hostname -I</code> on the server.
+                            </p>
+                        </div>
+                    </div>
+                    <div style="margin-top:16px;">
+                        <label style="display:block; margin-bottom:6px; font-size:0.8rem; color:#94a3b8;">Alias URL</label>
+                        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                            <code id="trmnl-url" style="flex:1 1 280px; min-width:0; overflow-wrap:anywhere; background:#0f172a; border:1px solid var(--border-color); padding:10px 14px; border-radius:8px; font-size:0.82rem; color:var(--success-color);">—</code>
+                            <button class="secondary" id="trmnl-copy" type="button" style="padding:8px 14px;">Copy</button>
+                            <span id="trmnl-copied" style="display:none; color:var(--success-color); font-size:0.8rem;">Copied ✓</span>
+                        </div>
+                    </div>
+                    <ol style="font-size:0.82rem; color:#cbd5e1; margin:16px 0 0; padding-left:20px; line-height:1.6;">
+                        <li>In TRMNL, add the <strong>Alias</strong> plugin.</li>
+                        <li>Paste the URL above.</li>
+                        <li>Set <strong>Enable cache?</strong> to <strong>No</strong> (otherwise the screen never changes), then add the plugin to your playlist.</li>
+                    </ol>
+                    <div style="margin-top:16px;">
+                        <button class="secondary" id="trmnl-preview-btn" type="button" style="padding:8px 14px;">Preview</button>
+                        <span style="font-size:0.75rem; color:#64748b; margin-left:8px;">Each preview advances this display's rotation and lists it as a display.</span>
+                        <div style="margin-top:12px;"><img id="trmnl-preview" alt="TRMNL preview" style="display:none; max-width:100%; border:1px solid var(--border-color); border-radius:8px; background:#fff;">
+                            <p id="trmnl-preview-error" style="display:none; font-size:0.78rem; color:#fbbf24; margin:0;">Couldn’t load the image from this address. Check the server address above: it must be reachable from this browser, and from the TRMNL’s Wi-Fi.</p></div>
+                    </div>
+                </div>
                 <!-- Subscriptions (federated collections) -->
                 <div style="background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 12px; padding: 25px;">
                     <h3 style="margin-top: 0; font-size: 0.9rem; color: var(--text-color);">🌐 Subscriptions <span style="font-weight:normal; color:#94a3b8;">— federated collections</span></h3>
@@ -1371,6 +1422,6 @@
         </div>
     </div>
 
-    <script src="admin.js?v=20261220-120"></script>
+    <script src="admin.js?v=20261221-122"></script>
 </body>
 </html>

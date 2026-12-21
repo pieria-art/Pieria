@@ -578,7 +578,8 @@ CYCLE_TIME=                           # optional: seconds per image</code></pre>
                     <tr><td><code>display_id</code></td><td>A unique name for this frame (path segment)</td></tr>
                     <tr><td><code>playlist</code></td><td>Collection name. Omit it and the frame falls back to what <em>this</em> display last played, then your default collection, then the first collection that actually has art in it.</td></tr>
                     <tr><td><code>w</code> / <code>h</code></td><td>Your panel's pixel dimensions</td></tr>
-                    <tr><td><code>palette</code></td><td><code>spectra6</code>, <code>acep7</code>, <code>gray4</code>, <code>gray16</code></td></tr>
+                    <tr><td><code>palette</code></td><td><code>spectra6</code>, <code>acep7</code>, <code>bw</code>, <code>gray4</code>, <code>gray16</code></td></tr>
+                    <tr><td><code>device</code></td><td>Preset that fills in size, palette and the firmware's size cap: <code>trmnl-og</code>, <code>trmnl-og-2bit</code>, <code>trmnl-x</code>. Explicit <code>w</code>/<code>h</code>/<code>palette</code> win.</td></tr>
                     <tr><td><code>fit</code></td><td><code>cover</code> (fill, default) or <code>contain</code> (letterbox)</td></tr>
                     <tr><td>format</td><td>End the path in <code>.png</code> (default) or <code>.bmp</code> (firmware without a PNG decoder)</td></tr>
                 </tbody>
@@ -615,6 +616,17 @@ done</code></pre>
                connect Wi-Fi &rarr; <code>GET .../current.bmp?...</code> &rarr; push the bytes to the panel &rarr;
                read <code>X-Refresh-After</code> &rarr; <code>deep_sleep()</code> for that many seconds. Request
                <code>.bmp</code> if your firmware can't decode PNG.</p>
+
+            <h3 id="trmnl">TRMNL (Alias plugin)</h3>
+            <p>A TRMNL can show your collection through its built-in <strong>Alias</strong> plugin. In the admin, open
+               <strong>Settings &rarr; TRMNL</strong>, pick your model and collection, and copy the URL it builds.
+               Then in TRMNL: (1) add the <strong>Alias</strong> plugin, (2) paste the URL, (3) set
+               <strong>Enable cache?</strong> to <strong>No</strong> and add the plugin to your playlist.</p>
+            <ul>
+                <li>Use the server's <strong>IP address</strong> in the URL &mdash; TRMNL usually can't resolve <code>.local</code> names, and <code>localhost</code> won't work.</li>
+                <li>The TRMNL must be on the same network as this server and able to reach it over plain http.</li>
+                <li>If the screen never changes, the cache is still on. Oversized images are handled automatically by falling back to fewer greys.</li>
+            </ul>
 
             <div class="tip">
                 <strong>Already-shipping example:</strong> a <a href="https://usetrmnl.com/" target="_blank" style="color:var(--accent-color);">TRMNL</a>

@@ -173,7 +173,10 @@ The server runs the same curation brain (bag-shuffle + affinity), crops to the p
 Floyd–Steinberg-dithers to the device palette. The response's **`X-Refresh-After`** header tells the
 frame how long (seconds) to deep-sleep before the next fetch; each GET advances to the next image.
 
-- **Palettes:** `spectra6` (E Ink Spectra 6), `acep7` (7-colour ACeP/Gallery), `gray4`, `gray16`.
+- **Palettes:** `spectra6` (E Ink Spectra 6), `acep7` (7-colour ACeP/Gallery), `bw` (1-bit), `gray4`, `gray16`
+  (the greyscale ones are true greyscale PNGs at 1/2/4 bits).
+- **Device presets:** `device=trmnl-og`, `trmnl-og-2bit` or `trmnl-x` fills in size, palette and the firmware's
+  byte cap in one parameter (explicit `w`/`h`/`palette` still win). See [`integrations/trmnl/`](integrations/trmnl/).
 - **Formats:** `.png` (default) or `.bmp` (firmware without a PNG decoder).
 - **Fit:** `fit=cover` (fill, default) or `fit=contain` (letterbox on white).
 - **Pimoroni Inky Impression Spectra 6:** a ready-made poll-and-sleep host client (`sd-eink`) drives the
@@ -202,6 +205,9 @@ Thin clients that render the same curation brain on platforms people already run
   your LAN (no Samsung account, no Art Store subscription). Configure it in **Settings → 🖼️ Samsung Frame TV**
   (IP, playlist, interval) and the server keeps the Frame updated, reusing the same curation brain.
   Turns a Frame you already own into another Pieria display.
+- **[TRMNL](integrations/trmnl/)** — show your collection on a TRMNL e-ink display through its built-in Alias
+  plugin. Set it up from **Settings → 📟 TRMNL**: pick your model and collection, copy the URL, paste it into
+  TRMNL. No software on the device; the server sizes and dithers the image for it.
 - **[MagicMirror²](integrations/MMM-Pieria/)** — the `MMM-Pieria` module turns a slot on a
   smart mirror into a rotating museum wall (current artwork + placard from your server). Front-end
   only, no extra setup; includes a `preview.html` to try it in any browser without MagicMirror.

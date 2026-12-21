@@ -573,3 +573,87 @@ def test_png_without_optimize_roundtrips_like_optimized(tmp_path):
     assert got.mode == ref.mode
     assert got.getpalette() == ref.getpalette()
     assert got.tobytes() == ref.tobytes()
+
+
+# --- TRMNL / greyscale PNG + device byte caps ----------------------------------------------------------
+
+import logging  # noqa: E402
+import struct  # noqa: E402
+
+
+def _ihdr(data: bytes) -> tuple[int, int]:
+    """(bit depth, colour type) from a PNG's IHDR."""
+    assert data[:8] == b"\x89PNG\r\n\x1a\n" and data[12:16] == b"IHDR"
+    return data[24], data[25]
+
+
+def _noisy_src(tmp_path, size=(400, 300)):
+    import random
+    rnd = random.Random(1)
+    img = Image.new("RGB", size)
+    img.putdata([(rnd.randrange(256),) * 3 for _ in range(size[0] * size[1])])
+    p = tmp_path / "noise.png"
+    img.save(p)
+    return p
+
+
+@pytest.mark.parametrize("palette,depth", [("bw", 1), ("gray4", 2), ("gray16", 4)])
+def test_greyscale_png_is_true_greyscale(tmp_path, palette, depth):
+    src = _noisy_src(tmp_path)
+    data = render_for_epaper(src, 200, 120, palette=palette)
+    assert _ihdr(data) == (depth, 0)
+    assert Image.open(io.BytesIO(data)).size == (200, 120)
+
+
+def test_colour_palette_png_is_still_palette_type(tmp_path):
+    src = _noisy_src(tmp_path)
+    assert _ihdr(render_for_epaper(src, 200, 120, palette="spectra6"))[1] == 3
+
+
+def test_bw_bmp_is_one_bit_and_other_bmp_is_24bit(tmp_path):
+    src = _noisy_src(tmp_path)
+    bw = render_for_epaper(src, 200, 120, palette="bw", fmt="bmp")
+    assert Image.open(io.BytesIO(bw)).mode == "1"
+    assert struct.unpack("<H", bw[28:30])[0] == 1
+    g = render_for_epaper(src, 200, 120, palette="gray4", fmt="bmp")
+    assert struct.unpack("<H", g[28:30])[0] == 24
+
+
+def test_max_bytes_steps_down_greys(tmp_path):
+    src = _noisy_src(tmp_path)
+    full = render_for_epaper(src, 200, 120, palette="gray16")
+    assert _ihdr(full)[0] == 4
+    # Just under the gray16 size -> something smaller must come back, within the cap.
+    g4 = render_for_epaper(src, 200, 120, palette="gray4", max_bytes=10**9)
+    cap = len(g4) + 1
+    fit = render_for_epaper(src, 200, 120, palette="gray16", max_bytes=cap)
+    assert len(fit) <= cap
+    assert _ihdr(fit)[0] in (1, 2)
+    # Tighter again -> bw
+    bw = render_for_epaper(src, 200, 120, palette="bw")
+    cap2 = len(bw) + 1
+    fit2 = render_for_epaper(src, 200, 120, palette="gray16", max_bytes=cap2)
+    assert _ihdr(fit2)[0] == 1 and len(fit2) <= cap2
+
+
+def test_max_bytes_unreachable_returns_bytes_and_warns(tmp_path, caplog):
+    src = _noisy_src(tmp_path)
+    with caplog.at_level(logging.WARNING, logger="artwork-display-api"):
+        data = render_for_epaper(src, 200, 120, palette="gray16", max_bytes=10)
+    assert _ihdr(data) == (1, 0)
+    assert any("max_bytes" in r.message for r in caplog.records)
+
+
+def test_max_bytes_colour_palette_only_recompresses(tmp_path, caplog):
+    src = _noisy_src(tmp_path)
+    with caplog.at_level(logging.WARNING, logger="artwork-display-api"):
+        data = render_for_epaper(src, 200, 120, palette="spectra6", max_bytes=10)
+    assert _ihdr(data)[1] == 3
+    assert caplog.records
+
+
+def test_device_presets_shape():
+    from epaper import DEVICE_PRESETS
+    assert set(DEVICE_PRESETS) == {"trmnl-og", "trmnl-og-2bit", "trmnl-x"}
+    for p in DEVICE_PRESETS.values():
+        assert p["palette"] in PALETTES and p["max_bytes"] > 0 and p["label"]

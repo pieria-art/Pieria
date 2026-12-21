@@ -280,3 +280,53 @@ def test_paused_display_pull_holds_the_current_frame_and_unpausing_advances(seed
     assert all(h.headers["ETag"] == first.headers["ETag"] for h in held)
     set_display_paused(db, "eink1", False)
     assert c.get("/display/eink1/current.png?w=64&h=64").headers["ETag"] != first.headers["ETag"]
+
+
+# --- TRMNL device presets ------------------------------------------------------------------------------
+
+def _ihdr_of(data: bytes):
+    return data[24], data[25]
+
+
+def test_device_preset_trmnl_og(seeded):
+    c, _, _ = seeded
+    r = c.get("/display/trmnl/current.png?device=trmnl-og")
+    assert r.status_code == 200
+    assert Image.open(io.BytesIO(r.content)).size == (800, 480)
+    assert _ihdr_of(r.content) == (1, 0)
+    assert int(r.headers["content-length"]) == len(r.content) <= 90000
+
+
+def test_device_preset_trmnl_x_is_16_grey(seeded):
+    c, _, _ = seeded
+    r = c.get("/display/trmnl/current.png?device=trmnl-x")
+    assert Image.open(io.BytesIO(r.content)).size == (1872, 1404)
+    assert _ihdr_of(r.content)[1] == 0 and len(r.content) <= 750000
+
+
+def test_explicit_params_override_preset(seeded):
+    c, _, _ = seeded
+    r = c.get("/display/trmnl/current.png?device=trmnl-og&w=400&h=300&palette=gray4")
+    assert Image.open(io.BytesIO(r.content)).size == (400, 300)
+    assert _ihdr_of(r.content) == (2, 0)
+
+
+def test_unknown_device_is_400(seeded):
+    c, _, _ = seeded
+    r = c.get("/display/trmnl/current.png?device=nope")
+    assert r.status_code == 400 and "trmnl-og" in r.json()["detail"]
+
+
+def test_no_device_keeps_old_defaults(seeded):
+    c, _, _ = seeded
+    r = c.get("/display/eink1/current.png")
+    assert Image.open(io.BytesIO(r.content)).size == (1600, 1200)
+    assert _ihdr_of(r.content)[1] == 3  # spectra6 palette PNG
+    assert "content-length" in r.headers
+
+
+def test_eink_devices_listing(client):
+    c, _ = client
+    rows = c.get("/api/settings/eink-devices").json()
+    assert {r["id"] for r in rows} == {"trmnl-og", "trmnl-og-2bit", "trmnl-x"}
+    assert all({"w", "h", "palette", "max_bytes", "label"} <= set(r) for r in rows)
