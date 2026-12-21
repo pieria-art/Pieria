@@ -38,7 +38,8 @@ Each refresh advances to the next artwork in the collection you choose.
 Example: `http://192.168.1.50:8000/display/trmnl/current.png?device=trmnl-og&playlist=Masterpieces`
 
 Explicit `w`, `h` or `palette` parameters override the preset's values. The response always carries a
-`Content-Length` header, which TRMNL requires.
+`Content-Length` header, which TRMNL requires. Use `.png` with the presets. As `.bmp`, only `trmnl-og`
+(1-bit) comes out as intended; the grey presets fall back to black and white.
 
 ## Troubleshooting
 

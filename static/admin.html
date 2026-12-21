@@ -816,15 +816,16 @@
                         </div>
                         <div>
                             <label for="trmnl-display-id" style="display:block; margin-bottom:6px; font-size:0.8rem; color:#94a3b8;">Display ID</label>
-                            <input id="trmnl-display-id" type="text" maxlength="60" value="trmnl" style="width:100%; box-sizing:border-box;">
+                            <input id="trmnl-display-id" type="text" maxlength="64" value="trmnl" style="width:100%; box-sizing:border-box;">
+                            <p id="trmnl-id-note" style="display:none; font-size:0.78rem; color:#fbbf24; margin:8px 0 0;"></p>
                         </div>
                         <div>
                             <label for="trmnl-address" style="display:block; margin-bottom:6px; font-size:0.8rem; color:#94a3b8;">Server address</label>
                             <input id="trmnl-address" type="text" style="width:100%; box-sizing:border-box;">
                             <p id="trmnl-address-note" style="display:none; font-size:0.78rem; color:#fbbf24; margin:8px 0 0;">
-                                TRMNL devices usually can't resolve <code>.local</code> names (or <code>localhost</code>), so enter this server's
-                                <strong>IP address</strong> instead, e.g. <code>http://192.168.1.50:8000</code>. Find it on your router, or run
-                                <code>hostname -I</code> on the server.
+                                The TRMNL has to reach this address over your Wi-Fi. It can't use <code>localhost</code> or <code>.local</code> names,
+                                so the safest choice is this server's <strong>IP address</strong>, e.g. <code>http://192.168.1.50:8000</code>.
+                                Find it on your router, or run <code>hostname -I</code> on the server.
                             </p>
                         </div>
                     </div>
@@ -843,8 +844,9 @@
                     </ol>
                     <div style="margin-top:16px;">
                         <button class="secondary" id="trmnl-preview-btn" type="button" style="padding:8px 14px;">Preview</button>
-                        <span style="font-size:0.75rem; color:#64748b; margin-left:8px;">Each preview fetch advances this display's rotation.</span>
-                        <div style="margin-top:12px;"><img id="trmnl-preview" alt="TRMNL preview" style="display:none; max-width:100%; border:1px solid var(--border-color); border-radius:8px; background:#fff;"></div>
+                        <span style="font-size:0.75rem; color:#64748b; margin-left:8px;">Each preview advances this display's rotation and lists it as a display.</span>
+                        <div style="margin-top:12px;"><img id="trmnl-preview" alt="TRMNL preview" style="display:none; max-width:100%; border:1px solid var(--border-color); border-radius:8px; background:#fff;">
+                            <p id="trmnl-preview-error" style="display:none; font-size:0.78rem; color:#fbbf24; margin:0;">Couldn’t load the image from this address. Check the server address above: it must be reachable from this browser, and from the TRMNL’s Wi-Fi.</p></div>
                     </div>
                 </div>
                 <!-- Subscriptions (federated collections) -->
@@ -1420,6 +1422,6 @@
         </div>
     </div>
 
-    <script src="admin.js?v=20261221-121"></script>
+    <script src="admin.js?v=20261221-122"></script>
 </body>
 </html>

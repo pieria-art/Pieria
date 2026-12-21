@@ -302,14 +302,29 @@ window.copyServerAddress = copyServerAddress;
 // The Preview image is the only thing that fetches the pull URL, with a cache-buster that is NOT in the
 // copied URL; each fetch advances that display's rotation.
 let _trmnlWired = false;
+// Same rule as core/appliance_settings.validate_display_id_runtime (letters, digits, space, '._-', 1-64),
+// plus no bare '.'/'..' (HTTP clients collapse those out of the path).
+function _trmnlIdError(id) {
+    if (!id || id.length > 64 || id === '.' || id === '..') return 'Use 1–64 letters, digits, spaces, dots, dashes or underscores.';
+    return /^[\p{L}\p{N} ._-]+$/u.test(id) ? '' : 'Use only letters, digits, spaces, dots, dashes or underscores.';
+}
 function _trmnlUrl() {
     const addr = document.getElementById('trmnl-address').value.trim().replace(/\/+$/, '');
     const id = document.getElementById('trmnl-display-id').value.trim() || 'trmnl';
     const model = document.getElementById('trmnl-model').value;
     const pl = document.getElementById('trmnl-playlist').value;
+    if (!model || _trmnlIdError(id)) return '';
     let url = `${addr}/display/${encodeURIComponent(id)}/current.png?device=${encodeURIComponent(model)}`;
     if (pl) url += `&playlist=${encodeURIComponent(pl)}`;
     return url;
+}
+function _trmnlFlash(text, ok) {
+    const c = document.getElementById('trmnl-copied');
+    c.textContent = text;
+    c.style.color = ok ? 'var(--success-color)' : '#fbbf24';
+    c.style.display = 'inline';
+    clearTimeout(_trmnlFlash._t);
+    _trmnlFlash._t = setTimeout(() => { c.style.display = 'none'; }, ok ? 1500 : 4000);
 }
 function updateTrmnlCard() {
     const addr = document.getElementById('trmnl-address').value.trim();
@@ -317,7 +332,41 @@ function updateTrmnlCard() {
     try { host = new URL(addr).hostname; } catch (e) { host = ''; }
     const isIPv4 = /^(\d{1,3}\.){3}\d{1,3}$/.test(host);
     document.getElementById('trmnl-address-note').style.display = isIPv4 ? 'none' : 'block';
-    document.getElementById('trmnl-url').textContent = _trmnlUrl();
+    const id = document.getElementById('trmnl-display-id').value.trim() || 'trmnl';
+    const idErr = _trmnlIdError(id);
+    const idNote = document.getElementById('trmnl-id-note');
+    idNote.textContent = idErr;
+    idNote.style.display = idErr ? 'block' : 'none';
+    const url = _trmnlUrl();
+    document.getElementById('trmnl-url').textContent = url ||
+        (document.getElementById('trmnl-model').value ? 'Fix the display ID above.' : 'Couldn’t load the TRMNL models — reload the page.');
+    document.getElementById('trmnl-copy').disabled = !url;
+    document.getElementById('trmnl-preview-btn').disabled = !url;
+}
+async function _trmnlCopy() {
+    const url = _trmnlUrl();
+    if (!url) return;
+    // navigator.clipboard only exists on https/localhost; the admin is usually plain http on a LAN IP.
+    try {
+        if (!navigator.clipboard) throw new Error('no clipboard API');
+        await navigator.clipboard.writeText(url);
+        _trmnlFlash('Copied ✓', true);
+        return;
+    } catch (e) { /* fall through to the legacy path */ }
+    const ta = document.createElement('textarea');
+    ta.value = url;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    ta.remove();
+    if (ok) { _trmnlFlash('Copied ✓', true); return; }
+    const range = document.createRange();
+    range.selectNodeContents(document.getElementById('trmnl-url'));
+    const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range);
+    _trmnlFlash('Selected — press Ctrl+C (⌘C) to copy', false);
 }
 async function initTrmnlCard() {
     const modelSel = document.getElementById('trmnl-model');
@@ -327,29 +376,31 @@ async function initTrmnlCard() {
         document.getElementById('trmnl-address').value = window.location.origin;
         ['trmnl-model', 'trmnl-playlist'].forEach(i => document.getElementById(i).addEventListener('change', updateTrmnlCard));
         ['trmnl-display-id', 'trmnl-address'].forEach(i => document.getElementById(i).addEventListener('input', updateTrmnlCard));
-        document.getElementById('trmnl-copy').addEventListener('click', () => {
-            if (navigator.clipboard) navigator.clipboard.writeText(_trmnlUrl());
-            const c = document.getElementById('trmnl-copied');
-            c.style.display = 'inline'; setTimeout(() => { c.style.display = 'none'; }, 1500);
-        });
+        document.getElementById('trmnl-copy').addEventListener('click', _trmnlCopy);
+        const img = document.getElementById('trmnl-preview');
+        const err = document.getElementById('trmnl-preview-error');
+        img.addEventListener('load', () => { err.style.display = 'none'; img.style.display = 'block'; });
+        img.addEventListener('error', () => { img.style.display = 'none'; err.style.display = 'block'; });
         document.getElementById('trmnl-preview-btn').addEventListener('click', () => {
-            const img = document.getElementById('trmnl-preview');
-            img.src = `${_trmnlUrl()}&_=${Date.now()}`;
-            img.style.display = 'block';
+            const url = _trmnlUrl();
+            if (url) img.src = `${url}&_=${Date.now()}`;
         });
     }
+    const getJson = u => fetch(u).then(r => { if (!r.ok) throw new Error(`${u}: ${r.status}`); return r.json(); });
+    const prevModel = modelSel.value, plSel = document.getElementById('trmnl-playlist'), prevPl = plSel.value;
     try {
-        const [dev, pls] = await Promise.all([
-            fetch(`${API_BASE}/api/settings/eink-devices`).then(r => r.json()),
-            fetch(`${API_BASE}/playlists`).then(r => r.json()),
-        ]);
-        const prevModel = modelSel.value, plSel = document.getElementById('trmnl-playlist'), prevPl = plSel.value;
+        const dev = await getJson(`${API_BASE}/api/settings/eink-devices`);
         modelSel.innerHTML = dev.map(d => `<option value="${_esc(d.id)}">${_esc(d.label)}</option>`).join('');
+        if (prevModel) modelSel.value = prevModel;
+    } catch (e) { modelSel.innerHTML = ''; }
+    try {
+        const pls = await getJson(`${API_BASE}/playlists`);
         plSel.innerHTML = '<option value="">(default collection)</option>' +
             pls.map(p => `<option value="${_esc(p.name)}">${_esc(p.name)}</option>`).join('');
-        if (prevModel) modelSel.value = prevModel;
         if (prevPl) plSel.value = prevPl;
-    } catch (e) { /* leave the selects empty; the URL still renders */ }
+    } catch (e) {
+        if (!plSel.options.length) plSel.innerHTML = '<option value="">(default collection)</option>';
+    }
     updateTrmnlCard();
 }
 
