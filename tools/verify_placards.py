@@ -239,7 +239,7 @@ async def judge_one(
 ) -> tuple[dict | None, str | None, str | None]:
     """Returns (verdict_or_None, raw_content_on_final_failure, error_or_None)."""
     messages = build_messages(collection, header, narrative, facts)
-    extra = {"chat_template_kwargs": {"enable_thinking": True}}
+    extra = {"chat_template_kwargs": {"enable_thinking": True, "reasoning_effort": "low"}}
 
     content, err = await chat_fn(messages, max_tokens=4000, temperature=0.1, extra=extra)
     if content is None:
