@@ -76,7 +76,7 @@ Your library and database live in two named Docker volumes, so they survive rest
 ```bash
 docker compose pull && docker compose up -d
 ```
-(To stay on a specific version, change `:latest` in the compose file to e.g. `:1.2.1`.)
+(To stay on a specific version, change `:latest` in the compose file to e.g. `:1.3.0`.)
 
 **Or build it yourself from source** (to hack on it, or on a platform without a published image):
 

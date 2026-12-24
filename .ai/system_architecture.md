@@ -1,6 +1,6 @@
 # Pieria — System Architecture
 
-> **Version:** 1.2.1 · **Last Updated:** 2026-12-24 (header, migrations and e-ink sections; the rest was not re-read)
+> **Version:** 1.3.0 · **Last Updated:** 2026-12-24 (header, migrations and e-ink sections; the rest was not re-read)
 
 ---
 
