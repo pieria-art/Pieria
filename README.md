@@ -177,6 +177,8 @@ frame how long (seconds) to deep-sleep before the next fetch; each GET advances 
   (the greyscale ones are true greyscale PNGs at 1/2/4 bits).
 - **Device presets:** `device=trmnl-og`, `trmnl-og-2bit` or `trmnl-x` fills in size, palette and the firmware's
   byte cap in one parameter (explicit `w`/`h`/`palette` still win). See [`integrations/trmnl/`](integrations/trmnl/).
+- **Frame on its side:** `rotate=90` or `rotate=270` (degrees clockwise) composes the work for the turned shape;
+  `w`/`h` stay the panel's own size.
 - **Formats:** `.png` (default) or `.bmp` (firmware without a PNG decoder).
 - **Fit:** `fit=cover` (fill, default) or `fit=contain` (letterbox on white).
 - **Pimoroni Inky Impression Spectra 6:** a ready-made poll-and-sleep host client (`sd-eink`) drives the

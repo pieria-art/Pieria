@@ -316,6 +316,8 @@ function _trmnlUrl() {
     if (!model || _trmnlIdError(id)) return '';
     let url = `${addr}/display/${encodeURIComponent(id)}/current.png?device=${encodeURIComponent(model)}`;
     if (pl) url += `&playlist=${encodeURIComponent(pl)}`;
+    const rot = document.getElementById('trmnl-rotate').value;
+    if (rot) url += `&rotate=${encodeURIComponent(rot)}`;
     return url;
 }
 function _trmnlFlash(text, ok) {
@@ -337,6 +339,7 @@ function updateTrmnlCard() {
     const idNote = document.getElementById('trmnl-id-note');
     idNote.textContent = idErr;
     idNote.style.display = idErr ? 'block' : 'none';
+    document.getElementById('trmnl-rotate-note').style.display = document.getElementById('trmnl-rotate').value ? 'block' : 'none';
     const url = _trmnlUrl();
     document.getElementById('trmnl-url').textContent = url ||
         (document.getElementById('trmnl-model').value ? 'Fix the display ID above.' : 'Couldn’t load the TRMNL models — reload the page.');
@@ -374,7 +377,7 @@ async function initTrmnlCard() {
     if (!_trmnlWired) {
         _trmnlWired = true;
         document.getElementById('trmnl-address').value = window.location.origin;
-        ['trmnl-model', 'trmnl-playlist'].forEach(i => document.getElementById(i).addEventListener('change', updateTrmnlCard));
+        ['trmnl-model', 'trmnl-rotate', 'trmnl-playlist'].forEach(i => document.getElementById(i).addEventListener('change', updateTrmnlCard));
         ['trmnl-display-id', 'trmnl-address'].forEach(i => document.getElementById(i).addEventListener('input', updateTrmnlCard));
         document.getElementById('trmnl-copy').addEventListener('click', _trmnlCopy);
         const img = document.getElementById('trmnl-preview');

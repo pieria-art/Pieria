@@ -15,7 +15,7 @@ import math
 from functools import lru_cache
 from pathlib import Path
 
-from PIL import Image, ImageEnhance, ImageMath, ImageOps
+from PIL import Image, ImageEnhance, ImageMath, ImageOps, ImageStat
 
 # --- Palettes -----------------------------------------------------------------
 # Nominal sRGB anchors per device family. Per-panel colour tuning is deferred
@@ -46,6 +46,19 @@ _COLOR_PALETTES = {"spectra6", "acep7"}
 # to the next entry when a device's byte cap is exceeded (gray16 -> gray4 -> bw).
 _GRAY_BITS = {"bw": 1, "gray4": 2, "gray16": 4}
 _GRAY_STEP_DOWN = {"gray16": "gray4", "gray4": "bw"}
+
+# Dark-work lift for the smallest greyscale palettes (ADR-160). With 2 or 4 levels a dark painting
+# collapses into the bottom one, so a work whose mean luma is below TARGET_MEAN gets its highlights
+# stretched towards white (at most MAX_STRETCH) and a gamma that raises the mean towards the target
+# (never below MIN_GAMMA, so a night scene still reads as night). Lighter works are not touched.
+_GRAY_LIFT_PALETTES = {"bw", "gray4"}
+GRAY_LIFT_TARGET_MEAN = 85.0
+GRAY_LIFT_MIN_GAMMA = 0.6
+GRAY_LIFT_MAX_STRETCH = 1.4
+
+# Quarter turns for a landscape-native panel mounted on its side: degrees CLOCKWISE the picture is
+# turned inside the image. (Pillow's transpose constants count counter-clockwise.)
+ROTATIONS = {0: None, 90: Image.Transpose.ROTATE_270, 270: Image.Transpose.ROTATE_90}
 
 # One-parameter device presets for the pull endpoint (`?device=`). `max_bytes` is the firmware's hard
 # cap on the image response. TRMNL: OG 90,000 B, X 750,000 B.
@@ -468,6 +481,33 @@ def apply_chroma_curve(img: Image.Image, chroma_gamma: float, floor_max: float,
     return Image.merge("HSV", (hue_c, out_sat, val_c)).convert("RGB")
 
 
+def _gray_tone(img: Image.Image, palette: str) -> Image.Image:
+    """Greyscale tone step: the RGB image quantize() should dither for a greyscale palette.
+
+    Converts to luma FIRST. Dithering a coloured pixel against a grey-only palette leaves a per-channel
+    error that no grey can cancel, which showed up as flat, detail-free patches (the Mona Lisa's face).
+    """
+    gray = img.convert("L")
+    mean = ImageStat.Stat(gray).mean[0]
+    if palette not in _GRAY_LIFT_PALETTES or mean >= GRAY_LIFT_TARGET_MEAN:
+        # Gentle pre-boost so the tiny palette doesn't read as muddy.
+        return ImageEnhance.Contrast(gray).enhance(1.12).convert("RGB")
+
+    hist = gray.histogram()
+    need, seen, white = 0.99 * sum(hist), 0, 255
+    for white, count in enumerate(hist):   # 99th-percentile luma
+        seen += count
+        if seen >= need:
+            break
+    white = max(float(white), 255.0 / GRAY_LIFT_MAX_STRETCH)
+    stretched_mean = mean * 255.0 / white
+    gamma = 1.0
+    if 0.0 < stretched_mean < GRAY_LIFT_TARGET_MEAN:
+        gamma = max(GRAY_LIFT_MIN_GAMMA,
+                    math.log(GRAY_LIFT_TARGET_MEAN / 255.0) / math.log(stretched_mean / 255.0))
+    return gray.point([round(255 * min(1.0, i / white) ** gamma) for i in range(256)]).convert("RGB")
+
+
 @lru_cache(maxsize=128)
 def render_for_epaper(
     image_path: Path,
@@ -480,8 +520,12 @@ def render_for_epaper(
     enhance: bool = True,
     crop_box: tuple | None = None,
     max_bytes: int | None = None,
+    rotate: int = 0,
 ) -> bytes:
     """Render a source image to a palette-dithered bitmap sized exactly w x h.
+
+    `rotate` (0/90/270, degrees clockwise) is for a panel mounted on its side: the work is composed for
+    h x w and then turned, so the output is still exactly w x h. Pick `crop_box` for the h x w shape.
 
     `max_bytes` (device firmware cap): if the encoded result is bigger, re-encode at compress_level=9,
     then (greyscale palettes only) re-quantize with the next smaller palette (gray16 -> gray4 -> bw);
@@ -498,8 +542,14 @@ def render_for_epaper(
         raise ValueError(f"Unknown format '{fmt}'. Options: {', '.join(VALID_FORMATS)}")
     if fit not in VALID_FITS:
         fit = "cover"
+    if rotate not in ROTATIONS:
+        raise ValueError(f"Unknown rotate '{rotate}'. Options: {', '.join(map(str, ROTATIONS))}")
 
-    fitted = _fit_rgb(image_path, w, h, fit, focal, crop_box)
+    if rotate:
+        fitted = _fit_rgb(image_path, h, w, fit, focal, crop_box).transpose(ROTATIONS[rotate])
+    else:
+        fitted = _fit_rgb(image_path, w, h, fit, focal, crop_box)
+    source = fitted
 
     if palette == "spectra6":
         # Bench-calibrated path: a CONSTANT tone recipe (ADR-098), then Floyd-Steinberg dither toward
@@ -517,8 +567,9 @@ def render_for_epaper(
         )
         quantized.putpalette(_flat_palette(SPECTRA6_OUTPUT_PALETTE))
     else:
-        if enhance:
-            # Gentle pre-boost so the tiny palette doesn't read as muddy.
+        if enhance and palette in _GRAY_BITS:
+            fitted = _gray_tone(source, palette)
+        elif enhance:
             fitted = ImageEnhance.Contrast(fitted).enhance(1.12)
             if palette in _COLOR_PALETTES:
                 fitted = ImageEnhance.Color(fitted).enhance(1.25)
@@ -533,9 +584,11 @@ def render_for_epaper(
 
     # Over the device cap. (a) same pixels, max zlib effort.
     data = _encode(quantized, palette, pil_format, compress_level=9)
-    # (b) greyscale only: fewer greys. Re-quantize from the tone-adjusted source, not the dithered image.
+    # (b) greyscale only: fewer greys. Re-tone and re-quantize from the source, not the dithered image.
     while len(data) > max_bytes and palette in _GRAY_STEP_DOWN:
         palette = _GRAY_STEP_DOWN[palette]
+        if enhance:
+            fitted = _gray_tone(source, palette)
         quantized = fitted.quantize(
             palette=_palette_image(palette), dither=Image.Dither.FLOYDSTEINBERG
         )

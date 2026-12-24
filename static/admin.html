@@ -811,6 +811,15 @@
                             <select id="trmnl-model" style="width:100%; box-sizing:border-box; background:#0f172a; border:1px solid var(--border-color); color:white; padding:10px 12px; border-radius:6px; font-size:0.85rem;"></select>
                         </div>
                         <div>
+                            <label for="trmnl-rotate" style="display:block; margin-bottom:6px; font-size:0.8rem; color:#94a3b8;">How it stands</label>
+                            <select id="trmnl-rotate" style="width:100%; box-sizing:border-box; background:#0f172a; border:1px solid var(--border-color); color:white; padding:10px 12px; border-radius:6px; font-size:0.85rem;">
+                                <option value="">Landscape</option>
+                                <option value="270">Portrait, turned clockwise</option>
+                                <option value="90">Portrait, turned counter-clockwise</option>
+                            </select>
+                            <p id="trmnl-rotate-note" style="display:none; font-size:0.78rem; color:#94a3b8; margin:8px 0 0;">The preview looks sideways on purpose. It is upright once the TRMNL is turned.</p>
+                        </div>
+                        <div>
                             <label for="trmnl-playlist" style="display:block; margin-bottom:6px; font-size:0.8rem; color:#94a3b8;">Collection</label>
                             <select id="trmnl-playlist" style="width:100%; box-sizing:border-box; background:#0f172a; border:1px solid var(--border-color); color:white; padding:10px 12px; border-radius:6px; font-size:0.85rem;"></select>
                         </div>
@@ -1422,6 +1431,6 @@
         </div>
     </div>
 
-    <script src="admin.js?v=20261221-123"></script>
+    <script src="admin.js?v=20261224-124"></script>
 </body>
 </html>
