@@ -1,7 +1,6 @@
 # Pieria — System Architecture
 
-> **Version:** 0.9.1 · **Last Updated:** 2026-09-20 _(header corrected 2026-09-22: it read 2026-06-27
-> against real edits through 09-20 — 85 days stale on the file every session aligns solutions against)_
+> **Version:** 1.2.1 · **Last Updated:** 2026-12-24 (header, migrations and e-ink sections; the rest was not re-read)
 
 ---
 
@@ -96,8 +95,12 @@ adapter for Samsung Frame TVs — and is growing a **federated catalog** so anyo
 ### Output target 2 — e-ink / BYOS frames (`epaper.py`)
 - **Stateless pull-on-wake:** `GET /display/{id}/current.{png,bmp}?w=&h=&palette=`. Reuses
   `get_next_image()` selection, then EXIF-orient → RGB-normalise → **focal-anchored** cover/contain crop → contrast/sat
-  pre-boost → palette quantize + Floyd–Steinberg dither. Palettes: `spectra6`/`acep7`/`gray4`/`gray16`.
+  pre-boost → palette quantize + Floyd–Steinberg dither. Palettes: `spectra6`/`acep7`/`bw`/`gray4`/`gray16`.
   Returns `X-Refresh-After` as the sleep hint; upserts `active_displays`.
+- **Device presets** (`?device=`, `epaper.DEVICE_PRESETS`, ADR-158): TRMNL OG / OG 2-bit / X set size, palette and the
+  firmware's byte cap; over the cap the render steps down a grey palette.
+- **Greyscale tone (ADR-160):** greyscale palettes dither from luma, never RGB; on `bw`/`gray4` a work with mean luma
+  below 85 is lifted. **`rotate=90|270`** composes for a panel mounted on its side; output stays the panel's own w x h.
 
 ### Output target 3 — Samsung Frame TV push (`frame_push.py`)
 - Renders the selected artwork to a full-colour TV-res JPEG (`epaper.render_fullcolor`) and uploads it
@@ -240,7 +243,7 @@ Pieria/
 ├── registry/trusted_publishers.json  # curated verified-publisher Ed25519 keys (federation)
 ├── docs/manifest-v2.md           # Manifest v2 spec
 │
-├── migrations/versions/  # Alembic revisions — single baseline 0001_baseline (squash, ADR-035)
+├── migrations/versions/  # Alembic revisions — squashed 0001_baseline (ADR-035) + additive 0002..0012 (head)
 ├── static/
 │   ├── index.html · app.js · styles.css     # Canvas + focal-adaptive Ken Burns + /art QR
 │   ├── admin.html · admin.js                # admin (responsive, toast/modal, subs panel, badges)
@@ -277,7 +280,7 @@ Pieria/
 6. **AI pipelines run as background tasks** that create + close their own `SessionLocal()`.
 7. **Optimise images before AI** (≤2048px, JPEG 85%, LANCZOS).
 8. **Alembic is the single source of truth for the schema** (ADR-035). Add a migration on top of
-   `0001_baseline` (additive — SQLite can't drop/rename in place); boot `db_migrate.run_migrations()`
+   the current head (additive — SQLite can't drop/rename in place); boot `db_migrate.run_migrations()`
    builds/reconciles to head and **halts loudly** on failure. Do NOT reintroduce `create_all` at boot
    (it masked missing migrations and caused the drift). Tests build schema via `create_all` on throwaway engines.
 9. **WebSocket commands are targeted by `display_id` across workers via the DB** (`remote_commands` +

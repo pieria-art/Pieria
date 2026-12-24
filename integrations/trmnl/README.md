@@ -17,7 +17,7 @@ Each refresh advances to the next artwork in the collection you choose.
 <!-- screenshot: admin card -->
 
 1. Open **Settings → 📟 TRMNL** in the Pieria admin.
-2. Pick your **Model**, the **Collection** to show, and leave the **Display ID** as `trmnl` (or name it).
+2. Pick your **Model**, **How it stands** (landscape or portrait), the **Collection** to show, and leave the **Display ID** as `trmnl` (or name it).
 3. Check the **Server address**: it must be the server's IP (for example `http://192.168.1.50:8000`).
 4. Copy the generated **Alias URL**. Use **Preview** to see what the device will get (each preview fetch
    advances that display's rotation).
@@ -36,6 +36,14 @@ Each refresh advances to the next artwork in the collection you choose.
 | `trmnl-x` | TRMNL X | 1872x1404 | 16 greys (4-bit PNG) | 750,000 |
 
 Example: `http://192.168.1.50:8000/display/trmnl/current.png?device=trmnl-og&playlist=Masterpieces`
+
+**Standing it in portrait:** most portrait paintings lose a lot when cropped to a landscape screen. Turn the
+TRMNL on its side and add `&rotate=270` (turned clockwise) or `&rotate=90` (turned counter-clockwise). The
+picture is composed for the tall shape and sent sideways, so it is upright on the turned device. If it comes
+out upside down, use the other value.
+
+**Dark paintings:** on the OG presets, works that are dark overall are lifted so faces and detail survive with
+only 2 or 4 shades. Lighter works keep their tones.
 
 Explicit `w`, `h` or `palette` parameters override the preset's values. The response always carries a
 `Content-Length` header, which TRMNL requires. Use `.png` with the presets. As `.bmp`, only `trmnl-og`

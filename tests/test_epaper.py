@@ -657,3 +657,65 @@ def test_device_presets_shape():
     assert set(DEVICE_PRESETS) == {"trmnl-og", "trmnl-og-2bit", "trmnl-x"}
     for p in DEVICE_PRESETS.values():
         assert p["palette"] in PALETTES and p["max_bytes"] > 0 and p["label"]
+
+
+# --- Greyscale tone (ADR-160) + rotate ------------------------------------------------------------------
+
+def _mean(data: bytes) -> float:
+    from PIL import ImageStat
+    return ImageStat.Stat(Image.open(io.BytesIO(data)).convert("L")).mean[0]
+
+
+def _ramp_src(tmp_path, name, top):
+    """Horizontal luma ramp 0..top."""
+    img = Image.new("L", (256, 160))
+    img.putdata([round(x * top / 255) for _ in range(160) for x in range(256)])
+    p = tmp_path / name
+    img.convert("RGB").save(p)
+    return p
+
+
+@pytest.mark.parametrize("palette", ["bw", "gray4"])
+def test_dark_work_is_lifted_on_small_grey_palettes(tmp_path, palette):
+    src = _ramp_src(tmp_path, "dark.png", 80)      # mean luma ~40
+    plain = _mean(render_for_epaper(src, 256, 160, palette=palette, enhance=False))
+    lifted = _mean(render_for_epaper(src, 256, 160, palette=palette))
+    assert lifted > plain * 1.5
+    assert lifted < 100                            # still a dark picture
+
+
+def test_gray16_and_light_works_are_not_lifted(tmp_path):
+    dark = _ramp_src(tmp_path, "dark.png", 80)
+    assert _mean(render_for_epaper(dark, 256, 160, palette="gray16")) == pytest.approx(40, abs=3)
+    light = _ramp_src(tmp_path, "light.png", 255)
+    assert _mean(render_for_epaper(light, 256, 160, palette="gray4")) == pytest.approx(127, abs=4)
+
+
+def test_all_black_source_survives_the_lift(tmp_path):
+    p = tmp_path / "black.png"
+    Image.new("RGB", (64, 64), (0, 0, 0)).save(p)
+    assert _mean(render_for_epaper(p, 64, 64, palette="gray4")) == 0
+
+
+def test_coloured_flat_area_dithers_to_its_luma(tmp_path):
+    """Dithering RGB straight onto greys turned coloured areas into one flat, wrong grey."""
+    p = tmp_path / "skin.png"
+    Image.new("RGB", (200, 200), (190, 120, 40)).save(p)     # luma ~132
+    assert _mean(render_for_epaper(p, 200, 200, palette="gray4")) == pytest.approx(132, abs=4)
+
+
+@pytest.mark.parametrize("rotate,corner", [(90, (199, 0)), (270, (0, 119))])
+def test_rotate_composes_for_the_turned_shape(tmp_path, rotate, corner):
+    img = Image.new("RGB", (120, 200), (255, 255, 255))      # portrait, exactly h x w
+    img.paste((0, 0, 0), (0, 0, 40, 40))                     # black top-left corner
+    p = tmp_path / "portrait.png"
+    img.save(p)
+    out = Image.open(io.BytesIO(render_for_epaper(p, 200, 120, palette="bw", rotate=rotate))).convert("L")
+    assert out.size == (200, 120)
+    corners = [(0, 0), (199, 0), (0, 119), (199, 119)]
+    assert [c for c in corners if out.getpixel(c) == 0] == [corner]
+
+
+def test_bad_rotate_raises(tmp_path):
+    with pytest.raises(ValueError):
+        render_for_epaper(_noisy_src(tmp_path), 200, 120, rotate=45)

@@ -42,6 +42,7 @@ from database import SessionLocal, get_db
 from epaper import (
     DEVICE_PRESETS,
     PALETTES,
+    ROTATIONS,
     VALID_FORMATS,
     media_type_for,
     pick_crop_for_aspect,
@@ -245,6 +246,9 @@ async def get_display_image(
                                   "trmnl-og. Fills w/h/palette and the firmware's byte cap; explicit "
                                   "w/h/palette win over it."),
     fit: str = Query("cover"),
+    rotate: int = Query(0, description="0, 90 or 270: degrees clockwise to turn the picture, for a frame "
+                        "mounted on its side. w/h stay the panel's own size; the work is composed for "
+                        "the turned shape."),
     shuffle: Optional[bool] = Query(None),
     interval: Optional[int] = Query(
         None, ge=15, le=86400,
@@ -291,6 +295,8 @@ async def get_display_image(
     max_bytes = preset.get("max_bytes")
     if palette not in PALETTES:
         raise HTTPException(400, detail=f"Unknown palette. Options: {', '.join(PALETTES)}")
+    if rotate not in ROTATIONS:
+        raise HTTPException(400, detail=f"Unknown rotate. Options: {', '.join(map(str, ROTATIONS))}")
 
     (info, path, aspect_crops, focal_x, focal_y,
      credit, license_name, cc_source) = await run_in_threadpool(_select_for_pull, display_id, playlist, shuffle)
@@ -301,10 +307,11 @@ async def get_display_image(
         # Prefer an authored per-shape crop over the focal cover. Picked against the REQUESTED w/h,
         # so a portrait-hung panel asking for 1200x1600 gets the portrait composition, not a
         # landscape one. None (no crop data) => unchanged focal-cover behaviour.
-        crop_box = pick_crop_for_aspect(aspect_crops, w, h)
+        # A frame on its side (rotate) is composed for the swapped shape.
+        crop_box = pick_crop_for_aspect(aspect_crops, *((h, w) if rotate else (w, h)))
         data = await run_image_work(render_for_epaper, path, w, h, palette=palette, fit=fit,
                                      focal=(focal_x, focal_y), fmt=ext,
-                                     crop_box=crop_box, max_bytes=max_bytes)
+                                     crop_box=crop_box, max_bytes=max_bytes, rotate=rotate)
     except Exception as e:
         logger.error(f"[epaper] render failed for {path.name}: {e}", exc_info=True)
         raise HTTPException(500, detail="Render failed")

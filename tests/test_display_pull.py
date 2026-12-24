@@ -330,3 +330,26 @@ def test_eink_devices_listing(client):
     rows = c.get("/api/settings/eink-devices").json()
     assert {r["id"] for r in rows} == {"trmnl-og", "trmnl-og-2bit", "trmnl-x"}
     assert all({"w", "h", "palette", "max_bytes", "label"} <= set(r) for r in rows)
+
+
+def test_rotate_keeps_panel_size_and_picks_the_turned_crop(seeded, monkeypatch):
+    c, db, art = seeded
+    art.aspect_crops_json = '{"16:9": [0, 0, 1, 0.4], "9:16": [0.2, 0, 0.8, 1]}'
+    db.commit()
+    seen = {}
+    real = routers_display.render_for_epaper
+
+    def spy(*a, **k):
+        seen.update(k)
+        return real(*a, **k)
+    monkeypatch.setattr(routers_display, "render_for_epaper", spy)
+    r = c.get("/display/trmnl/current.png?device=trmnl-og&rotate=270")
+    assert Image.open(io.BytesIO(r.content)).size == (800, 480)
+    assert seen["crop_box"] == (0.2, 0.0, 0.8, 1.0) and seen["rotate"] == 270
+    c.get("/display/trmnl/current.png?device=trmnl-og")
+    assert seen["crop_box"] == (0.0, 0.0, 1.0, 0.4) and seen["rotate"] == 0
+
+
+def test_bad_rotate_is_400(seeded):
+    c, _, _ = seeded
+    assert c.get("/display/trmnl/current.png?device=trmnl-og&rotate=45").status_code == 400
